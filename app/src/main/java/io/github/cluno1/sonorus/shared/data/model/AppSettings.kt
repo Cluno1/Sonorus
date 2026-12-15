@@ -512,6 +512,7 @@ class AppSettings private constructor(context: Context) {
         private const val KEY_SLEEP_TIMER_ACTION = "sleep_timer_action"
         
         // Media Scan Tracking
+        private const val KEY_MANUAL_SCAN_ONLY = "manual_library_scan_only"
         private const val KEY_LAST_SCAN_TIMESTAMP = "last_scan_timestamp"
         private const val KEY_LAST_SCAN_DURATION = "last_scan_duration"
         private const val KEY_PENDING_FULL_MEDIA_RESCAN = "pending_full_media_rescan"
@@ -2239,6 +2240,14 @@ private val _autoCheckForUpdates = MutableStateFlow(ProductCapabilities.inAppUpd
     val backupLocation: StateFlow<String?> = _backupLocation.asStateFlow()
     
     // Media Scan Tracking
+    private val _manualLibraryScanOnly = MutableStateFlow(prefs.getBoolean(KEY_MANUAL_SCAN_ONLY, false))
+    val manualLibraryScanOnly = _manualLibraryScanOnly.asStateFlow()
+
+    fun setManualLibraryScanOnly(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_MANUAL_SCAN_ONLY, enabled) }
+        _manualLibraryScanOnly.value = enabled
+    }
+
     private val _lastScanTimestamp = MutableStateFlow(safeLong(KEY_LAST_SCAN_TIMESTAMP, 0L))
     val lastScanTimestamp: StateFlow<Long> = _lastScanTimestamp.asStateFlow()
     
@@ -5658,6 +5667,7 @@ private val _autoCheckForUpdates = MutableStateFlow(ProductCapabilities.inAppUpd
         _sleepTimerAction.value = prefs.getString(KEY_SLEEP_TIMER_ACTION, "FADE_OUT") ?: "FADE_OUT"
         
         // Media Scan Tracking
+        _manualLibraryScanOnly.value = prefs.getBoolean(KEY_MANUAL_SCAN_ONLY, false)
         _lastScanTimestamp.value = safeLong(KEY_LAST_SCAN_TIMESTAMP, 0L)
         _lastScanDuration.value = safeLong(KEY_LAST_SCAN_DURATION, 0L)
         

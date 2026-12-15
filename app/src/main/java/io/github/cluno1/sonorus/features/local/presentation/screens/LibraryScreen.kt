@@ -822,6 +822,7 @@ fun LibraryScreen(
 
     
     
+    val manualScanOnly by appSettings.manualLibraryScanOnly.collectAsState()
     val isLibraryRefreshing by musicViewModel.isLibraryRefreshing.collectAsState()
     val scanDiagnostics by musicViewModel.scanDiagnostics.collectAsState()
     val lastSuccessfulScanTimestamp by musicViewModel.lastScanTimestamp.collectAsState()
@@ -1188,6 +1189,22 @@ fun LibraryScreen(
                     )
                 },
                 actions = {
+                    if (manualScanOnly && !isStreamingMode && !isSelectionMode &&
+                        activeTabIdOuter == "SONGS" && CatalogPlaybackPolicy.DEVICE_LIBRARY_ENABLED) {
+                        IconButton(
+                            enabled = !isLibraryRefreshing,
+                            onClick = { musicViewModel.refreshLibrary(showMediaScanLoader = false) },
+                        ) {
+                            if (isLibraryRefreshing) {
+                                androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(
+                                    imageVector = MaterialSymbolIcon("sync"),
+                                    contentDescription = context.getString(R.string.settings_full_rescan_now),
+                                )
+                            }
+                        }
+                    }
                     val showShuffle = !showLibraryBottomBarAlways && !isSelectionMode && bottomBarSongs.isNotEmpty() && activeTabIdOuter != "ARTISTS" && activeTabIdOuter != "ALBUM_ARTISTS" && activeTabIdOuter != "ALBUMS" && activeTabIdOuter != "SCORES"
 
                     AnimatedVisibility(

@@ -529,6 +529,15 @@ fun buildSettingsSearchIndex(context: Context): List<SearchableSettingItem> {
             parentScreen = context.getString(R.string.settings_section_library_content)
         ))
         add(SearchableSettingItem(
+            id = "media_scan_manual",
+            title = context.getString(R.string.settings_manual_library_scan),
+            description = context.getString(R.string.settings_manual_library_scan_desc),
+            keywords = listOf("manual", "scan", "refresh"),
+            icon = RhythmIcons.Folder,
+            route = SettingsRoutes.MEDIA_SCAN,
+            parentScreen = context.getString(R.string.settings_section_library_content),
+        ))
+        add(SearchableSettingItem(
             id = "media_scan_hidden_whitelist",
             title = context.getString(R.string.settings_include_hidden_whitelisted_media),
             description = context.getString(R.string.settings_include_hidden_whitelisted_media_desc),

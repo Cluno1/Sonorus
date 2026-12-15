@@ -336,6 +336,7 @@ fun SyncedLyricsView(
                             line = item.line,
                             index = item.index,
                             currentLineIndex = currentLineIndex,
+                            inGap = isInGap,
                             currentPlaybackTime = adjustedPlaybackTime,
                             parsedLyrics = parsedLyrics,
                             onSeek = handleSeek,
@@ -442,6 +443,7 @@ private fun SyncedLyricItem(
     line: io.github.cluno1.sonorus.util.LyricLine,
     index: Int,
     currentLineIndex: Int,
+    inGap: Boolean,
     currentPlaybackTime: Long,
     parsedLyrics: List<io.github.cluno1.sonorus.util.LyricLine>,
     onSeek: ((Long) -> Unit)?,
@@ -457,12 +459,12 @@ private fun SyncedLyricItem(
     activeColor: Color? = null,
     subtitleColor: Color? = null
 ) {
-    val isCurrentLine = currentLineIndex == index
+    val isCurrentLine = !inGap && currentLineIndex == index
     val isPreviousLine = currentLineIndex == index + 1
     val isNextLine = currentLineIndex == index - 1
     
     // Distance-based effects
-    val distanceFromCurrent = abs(index - currentLineIndex)
+    val distanceFromCurrent = abs(index - currentLineIndex).coerceAtLeast(if (inGap) 1 else 0)
     
     // Calculate progress through current line
     val progressToNextLine = if (isCurrentLine && index + 1 < parsedLyrics.size) {

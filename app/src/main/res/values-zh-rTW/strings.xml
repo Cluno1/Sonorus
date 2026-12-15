@@ -3217,4 +3217,12 @@
     <string name="lyrics_translation_mode_translation">譯文</string>
     <string name="lyrics_translation_mode_both">原文 + 譯文</string>
     <string name="lyrics_translation_mode_menu">歌詞語言</string>
+    <string name="audio_bookmarks_title">音訊書籤</string>
+    <string name="audio_bookmark_note">備註（選填）</string>
+    <string name="audio_bookmark_add">儲存目前播放位置</string>
+    <string name="audio_bookmark_delete">刪除書籤</string>
+    <string name="audio_bookmark_unavailable">無法跳轉到此位置</string>
+    <string name="audio_bookmark_save_failed">書籤更新失敗</string>
+    <string name="settings_manual_library_scan">僅手動掃描本機音樂</string>
+    <string name="settings_manual_library_scan_desc">首次掃描後不再自動掃描。點音樂庫「歌曲」頁頂部的掃描按鈕更新本機音樂。</string>
 </resources>

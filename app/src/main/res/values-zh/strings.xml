@@ -3259,4 +3259,12 @@
     <string name="lyrics_translation_mode_translation">译文</string>
     <string name="lyrics_translation_mode_both">原文 + 译文</string>
     <string name="lyrics_translation_mode_menu">歌词语言</string>
+    <string name="audio_bookmarks_title">音频书签</string>
+    <string name="audio_bookmark_note">备注（选填）</string>
+    <string name="audio_bookmark_add">收藏当前播放位置</string>
+    <string name="audio_bookmark_delete">删除书签</string>
+    <string name="audio_bookmark_unavailable">无法跳转到该位置</string>
+    <string name="audio_bookmark_save_failed">书签更新失败</string>
+    <string name="settings_manual_library_scan">仅手动扫描本地音乐</string>
+    <string name="settings_manual_library_scan_desc">首次扫描后不再自动扫描。点音乐库「歌曲」页顶部的扫描按钮更新本地音乐。</string>
 </resources>

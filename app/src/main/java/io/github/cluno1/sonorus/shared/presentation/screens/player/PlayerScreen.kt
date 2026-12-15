@@ -79,6 +79,7 @@ import io.github.cluno1.sonorus.shared.presentation.components.Material3Settings
 import io.github.cluno1.sonorus.shared.presentation.components.Material3SettingsItem
 import io.github.cluno1.sonorus.shared.presentation.components.bottomsheets.ArtistChooserBottomSheet
 import io.github.cluno1.sonorus.shared.presentation.components.bottomsheets.ExtraControlBottomSheet
+import io.github.cluno1.sonorus.shared.presentation.components.bottomsheets.AudioBookmarksBottomSheet
 import io.github.cluno1.sonorus.shared.presentation.components.bottomsheets.AddToPlaylistBottomSheet
 
 import io.github.cluno1.sonorus.shared.presentation.components.bottomsheets.PlaybackBottomSheet
@@ -358,7 +359,7 @@ fun PlayerScreen(
         val showRemainingTime by appSettings.showRemainingTime.collectAsState()
         val progressValue = progress().coerceIn(0f, 1f)
         val vmDurationMs by musicViewModel.duration.collectAsState()
-        val totalTimeMs = song?.duration?.takeIf { it > 0 } ?: vmDurationMs.takeIf { it > 0 } ?: 0L
+        val totalTimeMs = vmDurationMs.takeIf { it > 0 } ?: song?.duration?.takeIf { it > 0 } ?: 0L
         val currentTimeMs = (progressValue * totalTimeMs).toLong()
         
         val currentSeconds = currentTimeMs / 1000
@@ -784,11 +785,17 @@ fun PlayerScreen(
             )
         }
 
+        var showBookmarks by remember(song?.id) { mutableStateOf(false) }
+        if (showBookmarks && song != null) {
+            AudioBookmarksBottomSheet(song, musicViewModel) { showBookmarks = false }
+        }
+
         if (showMoreSheet) {
             val moreSheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
             val haptic = LocalHapticFeedback.current
 
             ExtraControlBottomSheet(
+                onBookmarks = if (song == null) null else ({ showBookmarks = true }),
                 onDismiss = {
                     showMoreSheet = false
                     overflowBottomButtonIds = emptyList()
@@ -1037,7 +1044,7 @@ fun PlayerScreen(
     ) {
         val progressValue = progress().coerceIn(0f, 1f)
         val vmDurationMs by musicViewModel.duration.collectAsState()
-        val totalTimeMs = song?.duration?.takeIf { it > 0 } ?: vmDurationMs.takeIf { it > 0 } ?: 0L
+        val totalTimeMs = vmDurationMs.takeIf { it > 0 } ?: song?.duration?.takeIf { it > 0 } ?: 0L
         val currentTimeMs = (progressValue * totalTimeMs).toLong()
 
         FullScreenLyricsView(

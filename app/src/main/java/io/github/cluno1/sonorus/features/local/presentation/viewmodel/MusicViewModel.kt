@@ -113,6 +113,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
@@ -136,6 +137,8 @@ import androidx.room.withTransaction
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import io.github.cluno1.sonorus.features.local.data.database.RhythmDatabase
+import io.github.cluno1.sonorus.features.local.data.database.entity.AudioBookmarkEntity
+import io.github.cluno1.sonorus.core.domain.library.LibraryScanPolicy
 import io.github.cluno1.sonorus.features.local.data.database.entity.PlaylistEntity
 import io.github.cluno1.sonorus.features.local.data.database.entity.PlaylistSongEntity
 import io.github.cluno1.sonorus.features.local.data.database.entity.toPlaylistSnapshotEntity
@@ -1094,6 +1097,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     val isFavorite: StateFlow<Boolean> = _isFavorite.asStateFlow()
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
+    private val bookmarkTarget = MutableStateFlow<String?>(null)
+    val seekableBookmarkSong = bookmarkTarget.asStateFlow()
     private var mediaController: MediaController? = null
     private val controllerConnectInFlight = AtomicBoolean(false)
     private var lastControllerConnectAttemptMs = 0L
@@ -1450,8 +1455,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             ) { blacklistedSongs, blacklistedFolders, whitelistedSongs, whitelistedFolders, mediaScanMode ->
                 // Trigger when any filter changes
                 Unit
-            }.collect {
-                // Wait for initialization to complete before refreshing
+            }.drop(1).collect {
+                // The first emission describes saved filters. Startup scanning has its own policy.
                 if (deviceLibraryEnabled && _isInitialized.value) {
                     Log.d(TAG, "Blacklist/Whitelist or scan mode changed, refreshing library & playlists")
                     refreshLibrary(showMediaScanLoader = false)
@@ -1995,8 +2000,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val lastScan = appSettings.lastScanTimestamp.value
                 val cachedCount = _songs.value.size
-                val stale = cachedCount == 0 || repository.isLibraryStale(lastScan, cachedCount)
-                if (startupNeedsLibrarySetupNotification(cachedCount, stale)) {
+                val manual = appSettings.manualLibraryScanOnly.value
+                val stale = !manual && cachedCount > 0 && repository.isLibraryStale(lastScan, cachedCount)
+                if (LibraryScanPolicy.shouldRunAutoStartupScan(manual, cachedCount, lastScan, stale) &&
+                    !_isLibraryRefreshing.value && !_isMediaScanning.value) {
                     Log.d(TAG, "Library is empty or stale on startup (count=$cachedCount), triggering background refresh")
                     armLibrarySetupCompletionNotification()
                     performMediaStoreRefresh()
@@ -2022,7 +2029,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 delay(2000) // Debounce window
                 val lastScan = appSettings.lastScanTimestamp.value
                 val cachedCount = _songs.value.size
-                if (repository.isLibraryStale(lastScan, cachedCount)) {
+                if (_isLibraryRefreshing.value || _isMediaScanning.value) return@launch
+                val manual = appSettings.manualLibraryScanOnly.value
+                val stale = !manual && repository.isLibraryStale(lastScan, cachedCount)
+                if (LibraryScanPolicy.shouldHandleMediaStoreObserverChange(manual, stale)) {
                     Log.d(TAG, "MediaStore changed and library is stale. Performing full refresh.")
                     performMediaStoreRefresh()
                 } else {
@@ -4029,6 +4039,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
                     if (mediaController != null) {
                         mediaController?.addListener(playerListener)
+                        bookmarkTarget.value = mediaController?.let(::seekableSongId)
                         _serviceConnected.value = true
                         
                         // Check watchdog state initially
@@ -4179,6 +4190,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         mediaController = null
+        bookmarkTarget.value = null
 
         controllerFuture?.let { existingFuture ->
             try {
@@ -4529,6 +4541,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         override fun onEvents(player: Player, events: Player.Events) {
+            bookmarkTarget.value = seekableSongId(player)
             // Commit the controls from one Media3 snapshot. isPlaying and buffering continue to
             // drive legacy business logic independently, but UI buttons never combine them.
             playbackControlStateMachine.update(
@@ -4618,6 +4631,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         mediaController?.let { controller ->
             val playbackDuration = resolvePlaybackDuration(controller)
             if (playbackDuration > 0) {
+                _duration.value = playbackDuration
                 val currentProgress = controller.currentPosition.toFloat() / playbackDuration.toFloat()
                 _progress.value = currentProgress.coerceIn(0f, 1f)
             }
@@ -6652,6 +6666,55 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    private val bookmarkDao by lazy { RhythmDatabase.getInstance(getApplication()).audioBookmarkDao() }
+
+    private fun seekableSongId(player: Player): String? =
+        player.currentMediaItem?.mediaId?.toStableCatalogSongId()?.takeIf {
+            it.isNotBlank() && player.isCurrentMediaItemSeekable &&
+                player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+        }
+
+    fun bookmarksFor(songId: String) = bookmarkDao.getBookmarksForSongFlow(songId.toStableCatalogSongId())
+
+    fun addBookmark(song: Song, label: String): Boolean {
+        val player = mediaController ?: return false
+        val id = song.id.toStableCatalogSongId()
+        if (id != seekableSongId(player)) return false
+        val bookmark = AudioBookmarkEntity(
+            songId = id,
+            songTitle = song.title,
+            positionMs = player.currentPosition.coerceAtLeast(0L),
+            label = label.trim().take(80),
+            createdAt = System.currentTimeMillis(),
+        )
+        updateBookmark { bookmarkDao.upsert(bookmark) }
+        return true
+    }
+
+    fun deleteBookmark(bookmark: AudioBookmarkEntity) {
+        updateBookmark { bookmarkDao.deleteById(bookmark.id) }
+    }
+
+    private fun updateBookmark(write: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                write()
+            } catch (error: android.database.sqlite.SQLiteException) {
+                Log.e(TAG, "Bookmark write failed", error)
+                RhythmMessages.error(getApplication<Application>(), R.string.audio_bookmark_save_failed)
+            }
+        }
+    }
+
+    fun seekToBookmark(bookmark: AudioBookmarkEntity): Boolean {
+        val player = mediaController ?: return false
+        if (bookmark.songId != seekableSongId(player)) return false
+        val duration = resolvePlaybackDuration(player)
+        if (duration > 0 && bookmark.positionMs >= duration) return false
+        seekTo(bookmark.positionMs, autoPlayIfPaused = false)
+        return true
     }
 
     fun seekTo(positionMs: Long, autoPlayIfPaused: Boolean = false) {

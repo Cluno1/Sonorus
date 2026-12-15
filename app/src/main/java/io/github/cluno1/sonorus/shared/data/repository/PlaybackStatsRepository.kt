@@ -6,12 +6,14 @@
 package io.github.cluno1.sonorus.shared.data.repository
 
 import android.content.Context
+import android.util.AtomicFile
+import android.util.Log
 import com.google.gson.Gson
-import com.google.gson.JsonElement
 import com.google.gson.reflect.TypeToken
 import io.github.cluno1.sonorus.shared.data.model.Song
 import io.github.cluno1.sonorus.util.GenreUtils
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +25,7 @@ import java.time.ZoneId
 import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
 import kotlin.math.min
@@ -92,8 +95,11 @@ data class PlaybackSubject(
  */
 class PlaybackStatsRepository private constructor(private val context: Context) {
     private val gson = Gson()
-    private val historyFile = File(context.applicationContext.filesDir, "playback_history.json")
-    private val fileLock = Any()
+    private val historyFile = AtomicFile(File(context.applicationContext.filesDir, "playback_history.json"))
+    // All mutations and reads enter one FIFO, including score sessions and player teardown.
+    // Repository lifetime is process-wide, so closing a screen cannot cancel a queued write.
+    private val historyIo = Executors.newSingleThreadExecutor()
+    private val historyDispatcher = historyIo.asCoroutineDispatcher()
     private val eventsType = object : TypeToken<MutableList<PlaybackEvent>>() {}.type
     
     companion object {
@@ -728,57 +734,50 @@ class PlaybackStatsRepository private constructor(private val context: Context) 
      * Clear all history
      */
     fun clearHistory() {
-        synchronized(fileLock) {
-            if (historyFile.exists()) {
-                historyFile.delete()
-            }
-        }
+        historyIo.execute { historyFile.delete() }
         _statsSummary.value = null
     }
-    
-    // Private helper methods
-    
-    private fun readEvents(): List<PlaybackEvent> = synchronized(fileLock) { 
-        readEventsLocked() 
-    }
-    
-    private fun readEventsLocked(): MutableList<PlaybackEvent> {
-        if (!historyFile.exists()) {
-            return mutableListOf()
-        }
-        val raw = runCatching { historyFile.readText() }
-            .getOrNull()
-            ?.takeIf { it.isNotBlank() }
-            ?: return mutableListOf()
-        
-        return runCatching {
-            val element = gson.fromJson(raw, JsonElement::class.java)
-            if (element.isJsonArray) {
-                gson.fromJson<MutableList<PlaybackEvent>>(element, eventsType)
-            } else {
-                mutableListOf()
-            }
-        }.getOrElse { mutableListOf() }
-    }
-    
-    private fun writeEventsLocked(events: List<PlaybackEvent>) {
-        runCatching {
-            historyFile.writeText(gson.toJson(events))
+
+    private suspend fun readEvents(): List<PlaybackEvent> = withContext(historyDispatcher) {
+        try {
+            readHistory()
+        } catch (error: Exception) {
+            Log.e("PlaybackStats", "Failed to read playback history", error)
+            emptyList()
         }
     }
 
+    private fun readHistory(): MutableList<PlaybackEvent> {
+        val raw = try {
+            historyFile.readFully().decodeToString()
+        } catch (_: java.io.FileNotFoundException) {
+            return mutableListOf()
+        }
+        if (raw.isBlank()) return mutableListOf()
+        return gson.fromJson<MutableList<PlaybackEvent>>(raw, eventsType) ?: mutableListOf()
+    }
+
     private fun appendEvent(event: PlaybackEvent, timestamp: Long) {
-        synchronized(fileLock) {
-            val events = readEventsLocked()
-            val cutoff = timestamp - MAX_HISTORY_AGE_MS
-            if (cutoff > 0) {
-                events.removeAll { it.endMillis() < cutoff }
+        historyIo.execute {
+            try {
+                val events = readHistory()
+                val cutoff = timestamp - MAX_HISTORY_AGE_MS
+                if (cutoff > 0) events.removeAll { it.endMillis() < cutoff }
+                events += event
+                val output = historyFile.startWrite()
+                try {
+                    output.write(gson.toJson(events).toByteArray())
+                    historyFile.finishWrite(output)
+                } catch (error: Exception) {
+                    historyFile.failWrite(output)
+                    throw error
+                }
+            } catch (error: Exception) {
+                Log.e("PlaybackStats", "Failed to append playback history", error)
             }
-            events += event
-            writeEventsLocked(events)
         }
     }
-    
+
     private fun mergeSongEvents(events: List<PlaybackEvent>): List<PlaybackSegment> {
         if (events.isEmpty()) return emptyList()
         

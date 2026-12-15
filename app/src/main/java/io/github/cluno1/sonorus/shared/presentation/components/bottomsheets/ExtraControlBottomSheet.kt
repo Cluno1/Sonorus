@@ -142,6 +142,7 @@ fun ExtraControlBottomSheet(
     onArtist: () -> Unit = {},
     onSongInfo: () -> Unit,
     onShareFile: () -> Unit = {},
+    onBookmarks: (() -> Unit)? = null,
     haptic: HapticFeedback,
     isExtraSmallWidth: Boolean = false,
     isCompactWidth: Boolean = false
@@ -394,6 +395,14 @@ fun ExtraControlBottomSheet(
                     HapticUtils.performHapticFeedback(context, haptic, HapticType.HEAVY)
                     dismissAndDo { onArtist() }
                 }
+            ))
+        }
+
+        onBookmarks?.let { open ->
+            add(controlAction(
+                icon = MaterialSymbolIcon("bookmark"),
+                label = context.getString(R.string.audio_bookmarks_title),
+                action = open,
             ))
         }
 

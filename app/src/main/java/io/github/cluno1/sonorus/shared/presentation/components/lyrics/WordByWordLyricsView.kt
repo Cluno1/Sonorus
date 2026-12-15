@@ -364,11 +364,11 @@ fun WordByWordLyricsView(
                     is LyricsItem.LyricLine -> {
                         val line = item.line
                         val index = item.index
-                        val isCurrentLine = currentLineIndex == index
+                        val isCurrentLine = !isInGap && currentLineIndex == index
                         val isUpcomingLine = index > currentLineIndex
                         val linesAhead = index - currentLineIndex
                         
-                        val distanceFromCurrent = abs(index - currentLineIndex)
+                        val distanceFromCurrent = abs(index - currentLineIndex).coerceAtLeast(if (isInGap) 1 else 0)
                         
                         // Active word index calculation
                         val activeWordIndex = if (isCurrentLine) {
@@ -551,39 +551,8 @@ private fun WordByWordLyricLineItem(
         RhythmLyricsParser.isLineWordTimed(line)
     }
 
-    val activeWord = if (isCurrentLine) line.words.getOrNull(activeWordIndex) else null
-    val duration = remember(activeWord) {
-        activeWord?.let { (it.endtime - it.timestamp).toInt() } ?: 0
-    }
-    
-    val animatedProgress = remember(activeWord) { Animatable(0f) }
-    LaunchedEffect(activeWord) {
-        if (duration > 0 && !noAnimation && isWordTimed) {
-            animatedProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = duration, easing = LinearEasing)
-            )
-        } else {
-            animatedProgress.snapTo(1f)
-        }
-    }
-
-    var textLayoutResult by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
-    
-    val wordRanges = remember(line.words) {
-        val ranges = mutableListOf<IntRange>()
-        var currentPos = 0
-        line.words.forEachIndexed { index, word ->
-            if (index > 0 && !word.isPart) {
-                currentPos += 1 // Space
-            }
-            val start = currentPos
-            val end = currentPos + word.text.length
-            ranges.add(start..end)
-            currentPos = end
-        }
-        ranges
-    }
+    val spans = remember(line.words) { lyricWordSpans(line.words) }
+    var textLayoutResult by remember(line.words) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
 
     val annotatedText = buildAnnotatedString {
         line.words.forEachIndexed { wordIndex, word ->
@@ -604,12 +573,13 @@ private fun WordByWordLyricLineItem(
             val isWordPassed = isCurrentLine && wordIndex < activeWordIndex
 
             val style = if (isWordActive) {
-                val range = wordRanges.getOrNull(wordIndex)
+                val range = spans[wordIndex].range
                 val layout = textLayoutResult
-                val sweepProgress = animatedProgress.value
-                if (isWordTimed && range != null && layout != null && !noAnimation && sweepProgress < 1f) {
+                val sweepProgress = lyricWordProgress(word, adjustedPlaybackTime)
+                if (isWordTimed && !noAnimation && sweepProgress < 1f && !range.isEmpty() &&
+                    layout != null && range.last < layout.layoutInput.text.length) {
                     val startChar = range.first
-                    val endChar = (range.last).coerceAtMost(layout.layoutInput.text.length - 1)
+                    val endChar = range.last
                     val startRect = layout.getBoundingBox(startChar)
                     val endRect = layout.getBoundingBox(endChar)
                     
@@ -646,7 +616,7 @@ private fun WordByWordLyricLineItem(
             }
 
             withStyle(style) {
-                if (wordIndex > 0 && !word.isPart) {
+                if (spans[wordIndex].leadingSpace) {
                     append(" ")
                 }
                 append(word.text)

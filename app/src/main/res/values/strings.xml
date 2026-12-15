@@ -3523,4 +3523,12 @@
     <string name="lyrics_translation_mode_translation">Translation</string>
     <string name="lyrics_translation_mode_both">Original + translation</string>
     <string name="lyrics_translation_mode_menu">Lyrics language</string>
+    <string name="audio_bookmarks_title">Audio bookmarks</string>
+    <string name="audio_bookmark_note">Note (optional)</string>
+    <string name="audio_bookmark_add">Bookmark current position</string>
+    <string name="audio_bookmark_delete">Delete bookmark</string>
+    <string name="audio_bookmark_unavailable">Cannot seek to this position</string>
+    <string name="audio_bookmark_save_failed">Could not update bookmarks</string>
+    <string name="settings_manual_library_scan">Scan local music manually</string>
+    <string name="settings_manual_library_scan_desc">After the first scan, use the scan button in Songs to update local music.</string>
 </resources>

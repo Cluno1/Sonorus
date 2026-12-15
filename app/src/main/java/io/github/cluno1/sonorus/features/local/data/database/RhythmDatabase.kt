@@ -7,6 +7,8 @@ package io.github.cluno1.sonorus.features.local.data.database
 
 import android.content.Context
 import androidx.room.Database
+import io.github.cluno1.sonorus.features.local.data.database.dao.AudioBookmarkDao
+import io.github.cluno1.sonorus.features.local.data.database.entity.AudioBookmarkEntity
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
@@ -27,8 +29,9 @@ import io.github.cluno1.sonorus.features.local.data.database.entity.DeviceMetada
 import io.github.cluno1.sonorus.features.local.data.database.entity.DeviceAlbumMetadataEntity
 import io.github.cluno1.sonorus.features.local.data.database.entity.DeviceSongAlbumEntity
 
-@Database(entities = [SongEntity::class, ArtistEntity::class, SongArtistEntity::class, PlaylistEntity::class, PlaylistSongEntity::class, PlaylistSongSnapshotEntity::class, DeviceMetadataEntity::class, DeviceAlbumMetadataEntity::class, DeviceSongAlbumEntity::class], version = 13, exportSchema = false)
+@Database(entities = [SongEntity::class, ArtistEntity::class, SongArtistEntity::class, PlaylistEntity::class, PlaylistSongEntity::class, PlaylistSongSnapshotEntity::class, DeviceMetadataEntity::class, DeviceAlbumMetadataEntity::class, DeviceSongAlbumEntity::class, AudioBookmarkEntity::class], version = 14, exportSchema = false)
 abstract class RhythmDatabase : RoomDatabase() {
+    abstract fun audioBookmarkDao(): AudioBookmarkDao
     abstract fun songDao(): SongDao
     abstract fun artistDao(): ArtistDao
     abstract fun songArtistDao(): SongArtistDao
@@ -301,6 +304,22 @@ abstract class RhythmDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS audio_bookmarks (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        songId TEXT NOT NULL,
+                        songTitle TEXT NOT NULL,
+                        positionMs INTEGER NOT NULL,
+                        label TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_audio_bookmarks_songId ON audio_bookmarks(songId)")
+            }
+        }
+
         fun getInstance(context: Context): RhythmDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -308,7 +327,7 @@ abstract class RhythmDatabase : RoomDatabase() {
                     RhythmDatabase::class.java,
                     "rhythm_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
                     .build()
                     .also { INSTANCE = it }
             }

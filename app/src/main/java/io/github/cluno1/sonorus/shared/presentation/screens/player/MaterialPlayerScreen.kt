@@ -228,6 +228,7 @@ import io.github.cluno1.sonorus.features.local.presentation.navigation.navigateT
 import io.github.cluno1.sonorus.features.local.presentation.viewmodel.MusicViewModel
 import io.github.cluno1.sonorus.shared.presentation.components.lyrics.WordByWordLyricsView
 import io.github.cluno1.sonorus.shared.presentation.components.bottomsheets.ExtraControlBottomSheet
+import io.github.cluno1.sonorus.shared.presentation.components.bottomsheets.AudioBookmarksBottomSheet
 import io.github.cluno1.sonorus.shared.presentation.components.dialogs.PlaybackSpeedDialog
 import io.github.cluno1.sonorus.shared.presentation.components.dialogs.PlaybackPitchDialog
 import io.github.cluno1.sonorus.shared.presentation.components.bottomsheets.PlaybackSpeedAndPitchBottomSheet
@@ -862,7 +863,7 @@ fun MaterialPlayerScreen(
     val isPastThreshold by remember { derivedStateOf { swipeOffsetY > swipeDismissThreshold } }
 
     // Calculate current and total time
-    val totalTimeMs = song?.duration?.takeIf { it > 0 } ?: resolvedDurationMs.takeIf { it > 0 } ?: 0L
+    val totalTimeMs = resolvedDurationMs.takeIf { it > 0 } ?: song?.duration?.takeIf { it > 0 } ?: 0L
     val progressValue = progress().coerceIn(0f, 1f)
     val currentTimeMs = (totalTimeMs * progressValue).toLong()
     val canSeek = totalTimeMs > 0
@@ -1211,10 +1212,16 @@ fun MaterialPlayerScreen(
     }
 
     // Compact Mode Filter Chips Bottom Sheet
+    var showBookmarks by remember(song?.id) { mutableStateOf(false) }
+    if (showBookmarks && song != null) {
+        AudioBookmarksBottomSheet(song, musicViewModel) { showBookmarks = false }
+    }
+
     if (showCompactChipsSheet) {
         val compactChipsSheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
         
         ExtraControlBottomSheet(
+            onBookmarks = if (song == null) null else ({ showBookmarks = true }),
             onDismiss = { showCompactChipsSheet = false },
             sheetState = compactChipsSheetState,
             hiddenChips = hiddenChips,

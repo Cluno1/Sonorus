@@ -225,6 +225,7 @@ fun MediaScanSettingsScreen(onBackClick: () -> Unit) {
     val whitelistedFolders by appSettings.whitelistedFolders.collectAsState()
 
     // Get current media scan mode from settings
+    val manualScanOnly by appSettings.manualLibraryScanOnly.collectAsState()
     val mediaScanMode by appSettings.mediaScanMode.collectAsState()
     val includeHiddenWhitelistedMedia by appSettings.includeHiddenWhitelistedMedia.collectAsState()
     val allowedFormats by appSettings.allowedFormats.collectAsState()
@@ -610,6 +611,17 @@ fun MediaScanSettingsScreen(onBackClick: () -> Unit) {
                     }
                 }
                 val scanBehaviorItems = listOf(
+                    toMaterial3SettingsItem(
+                        context = context,
+                        hapticFeedback = haptic,
+                        item = SettingItem(
+                            icon = MaterialSymbolIcon("sync"),
+                            title = context.getString(R.string.settings_manual_library_scan),
+                            description = context.getString(R.string.settings_manual_library_scan_desc),
+                            toggleState = manualScanOnly,
+                            onToggleChange = appSettings::setManualLibraryScanOnly,
+                        ),
+                    ),
                     toMaterial3SettingsItem(
                         context = context,
                         hapticFeedback = haptic,

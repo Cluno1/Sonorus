@@ -1233,7 +1233,7 @@ fun PlaylistDetailScreen(
                 
                 // Button Group for Play All and Shuffle - Sticky (hidden when empty)
                 AnimatedVisibility(
-                    visible = playlist.songs.isNotEmpty() && !isTablet,
+                    visible = playlist.songs.isNotEmpty() && !isLandscapeTablet,
                     enter = expandVertically(
                         animationSpec = spring(
                             dampingRatio = Spring.DampingRatioMediumBouncy,
