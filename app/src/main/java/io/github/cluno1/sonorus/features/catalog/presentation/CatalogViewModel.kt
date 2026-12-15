@@ -30,6 +30,7 @@ import io.github.cluno1.sonorus.features.catalog.domain.CatalogIssuedInvite
 import io.github.cluno1.sonorus.features.catalog.domain.CatalogAdminDashboard
 import io.github.cluno1.sonorus.features.catalog.domain.CatalogAdminDevice
 import io.github.cluno1.sonorus.features.catalog.domain.CatalogSmartEnrollmentError
+import io.github.cluno1.sonorus.shared.presentation.components.common.RhythmMessages
 import io.github.cluno1.sonorus.features.catalog.domain.CatalogSmartEnrollmentException
 import io.github.cluno1.sonorus.features.catalog.domain.CatalogSmartEnrollmentText
 import io.github.cluno1.sonorus.features.catalog.data.remote.CatalogEndpoint
@@ -125,6 +126,7 @@ class CatalogViewModel(application: Application) : AndroidViewModel(application)
                         currentDeviceId = connection.deviceId,
                         loading = false,
                     )
+                    RhythmMessages.success(getApplication<Application>(), R.string.catalog_device_registered)
                     refreshLibrary()
                 },
                 onFailure = { _state.value = _state.value.copy(loading = false, error = message(it)) },

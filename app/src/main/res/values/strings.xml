@@ -3249,7 +3249,10 @@
     <string name="catalog_copy_smart_enrollment">Copy smart text</string>
     <string name="catalog_smart_enrollment_copied">Smart enrollment text copied</string>
     <string name="catalog_share_smart_enrollment">Share smart text</string>
-    <string name="catalog_smart_enrollment_share_text">Paste into the Sonorus Music Library Server page: %1$s</string>
+    <string name="catalog_smart_enrollment_share_text">Copy this message and open Sonorous to register your device. %1$s</string>
+    <string name="catalog_clipboard_invite_title">Device invitation</string>
+    <string name="catalog_clipboard_invite_message">Register this device with %1$s? Only continue if you trust this server.</string>
+    <string name="catalog_clipboard_invite_replace">Register this device with %1$s? This will replace your current registration and may clear your playback queue.</string>
     <string name="catalog_smart_enrollment_admin_notice">The smart text contains a short-lived, one-time registration credential. Send it only to the intended user.</string>
     <string name="catalog_smart_enrollment_generation_failed">Could not create smart enrollment text</string>
     <string name="settings_device_metadata_group">Device music metadata</string>
