@@ -38,6 +38,31 @@ class SonorusUpdateManifestTest {
     )
 
     @Test
+    fun `legacy library enrollment never selects the update server`() {
+        val endpoint = SonorusUpdateEndpoint
+        assertTrue(endpoint.acceptsEnrollment("http://117.72.208.153:8010"))
+        assertTrue(endpoint.acceptsEnrollment("http://10.88.0.1:8010/"))
+        assertTrue(endpoint.acceptsEnrollment("https://music.sonorous.icu"))
+        assertFalse(endpoint.acceptsEnrollment("https://music.sonorous.icu.example.org"))
+        assertFalse(endpoint.acceptsEnrollment("http://117.72.208.153:8080"))
+        assertEquals("https://music.sonorous.icu/v2/app-updates/latest", endpoint.latest.toString())
+    }
+
+    @Test
+    fun `signed and resumed APK requests stay on the fixed HTTPS origin`() {
+        val endpoint = SonorusUpdateEndpoint
+        val path = manifest.assets.single().url
+        val url = requireNotNull(endpoint.origin.resolve(path))
+        assertTrue(endpoint.isApkUrl(url))
+        assertFalse(endpoint.isApkUrl("http://117.72.208.153:8010$path".toHttpUrl()))
+        assertFalse(endpoint.isApkUrl("https://admin.sonorous.icu$path".toHttpUrl()))
+        assertFalse(endpoint.isApkUrl("http://music.sonorous.icu$path".toHttpUrl()))
+        assertFalse(endpoint.isApkUrl(url.newBuilder().port(8443).build()))
+        assertFalse(endpoint.isApkUrl(url.newBuilder().query("extra=1").build()))
+        assertFalse(endpoint.isApkUrl(endpoint.latest))
+    }
+
+    @Test
     fun `canonical payload excludes signature and sorts object keys`() {
         val json = SonorusManifestCanonicalizer.payload(manifest).decodeToString()
         assertEquals('{', json.first())

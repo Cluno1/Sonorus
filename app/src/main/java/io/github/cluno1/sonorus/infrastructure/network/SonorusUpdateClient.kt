@@ -207,7 +207,33 @@ internal object SonorusUpdateCosRedirectPolicy {
     }
 }
 
-/** First-party update transport. Every request stays on the enrolled Catalog origin and is device-signed. */
+internal object SonorusUpdateEndpoint {
+    val origin = "https://music.sonorous.icu/".toHttpUrl()
+    val latest = origin.newBuilder().addPathSegments("v2/app-updates/latest").build()
+
+    // Only reuse device credentials issued by our service. These older enrollment addresses
+    // are identities, never request destinations or fallback servers.
+    private val legacyHosts = setOf(
+        "117.72.208.153", "175.178.242.232", "10.88.0.1", "10.88.0.7",
+        "100.64.0.1", "172.16.0.6", origin.host,
+    )
+
+    fun acceptsEnrollment(serverUrl: String): Boolean {
+        val server = CatalogEndpoint.normalize(serverUrl).toHttpUrl()
+        return server == origin ||
+            (server.scheme == "http" && server.port == 8010 && server.host in legacyHosts)
+    }
+
+    fun isApkUrl(url: HttpUrl): Boolean =
+        CatalogEndpoint.sameOrigin(url, origin) &&
+            url.encodedUsername.isEmpty() && url.encodedPassword.isEmpty() &&
+            url.query == null && url.fragment == null &&
+            apkPath.matches(url.encodedPath)
+
+    private val apkPath = Regex("/v2/app-updates/files/[0-9]+/[A-Za-z0-9._-]+[.]apk")
+}
+
+/** Check and download through the same HTTPS service, independently of the library address. */
 class SonorusUpdateClient(
     context: Context,
     private val credentials: CatalogCredentialsStore = CatalogCredentialsStore(context),
@@ -223,14 +249,11 @@ class SonorusUpdateClient(
 
     suspend fun latest(ifNoneMatch: String? = null, ifModifiedSince: String? = null): SonorusUpdateFetchResult =
         withContext(Dispatchers.IO) {
-            val origin = enrolledOrigin()
-            val url = origin.resolve("/v2/app-updates/latest") ?: throw IOException("Invalid update endpoint")
             val request = authenticatedRequest(
-                Request.Builder().url(url).get().apply {
+                Request.Builder().url(SonorusUpdateEndpoint.latest).get().apply {
                     ifNoneMatch?.let { header("If-None-Match", it) }
                     ifModifiedSince?.let { header("If-Modified-Since", it) }
                 }.build(),
-                origin,
             )
             http.newCall(request).execute().use { response ->
                 if (response.code == 304) return@withContext SonorusUpdateFetchResult.NotModified
@@ -248,7 +271,7 @@ class SonorusUpdateClient(
                 )
                 val asset = SonorusUpdateAssetSelector.select(manifest.assets, Build.SUPPORTED_ABIS.toList())
                     ?: throw IOException("No APK is available for this device ABI")
-                val downloadUrl = resolveDownloadUrl(origin, manifest.versionCode, asset)
+                val downloadUrl = resolveDownloadUrl(manifest.versionCode, asset)
                 SonorusUpdateFetchResult.Available(
                     VerifiedSonorusUpdate(
                         manifest,
@@ -262,10 +285,8 @@ class SonorusUpdateClient(
         }
 
     fun newDownloadCall(request: Request, expectedSha256: String): Call {
-        val origin = enrolledOrigin()
-        requireDownloadUrl(origin, request.url)
+        require(SonorusUpdateEndpoint.isApkUrl(request.url)) { "Invalid update download URL" }
         val segments = request.url.pathSegments
-        require(segments.size == 5) { "APK URL has an invalid path" }
         val digest = expectedSha256.lowercase(Locale.ROOT)
         require(digest.matches(Regex("^[0-9a-f]{64}$"))) { "APK SHA-256 is invalid" }
         val expectedCosPath = "/${BuildConfig.UPDATE_CHANNEL}/releases/${segments[3]}/$digest"
@@ -277,7 +298,7 @@ class SonorusUpdateClient(
                 // issue 176: this call is enqueued; a non-IO exception here would crash the app
                 // instead of reaching the download's onFailure.
                 val checked = try {
-                    if (CatalogEndpoint.sameOrigin(outgoing.url, origin)) {
+                    if (CatalogEndpoint.sameOrigin(outgoing.url, SonorusUpdateEndpoint.origin)) {
                         require(outgoing.url == request.url) { "APK redirect changed the update service path" }
                         outgoing
                     } else {
@@ -293,10 +314,15 @@ class SonorusUpdateClient(
         val cosCapableRequest = request.newBuilder()
             .header("X-Sonorus-COS-Redirect", "1")
             .build()
-        return downloadHttp.newCall(authenticatedRequest(cosCapableRequest, origin))
+        return downloadHttp.newCall(authenticatedRequest(cosCapableRequest))
     }
 
-    private fun authenticatedRequest(request: Request, origin: HttpUrl): Request {
+    private fun authenticatedRequest(request: Request): Request {
+        val origin = SonorusUpdateEndpoint.origin
+        val device = credentials.loadDevice() ?: throw IOException("Music library device is not enrolled")
+        require(SonorusUpdateEndpoint.acceptsEnrollment(device.serverUrl)) {
+            "Device is not enrolled with the Sonorous update service"
+        }
         require(CatalogEndpoint.sameOrigin(request.url, origin)) { "Update request changed server origin" }
         val unsigned = request.newBuilder()
             .header("User-Agent", "Sonorus/${BuildConfig.VERSION_NAME} (Android)")
@@ -309,25 +335,12 @@ class SonorusUpdateClient(
         return unsigned.newBuilder().apply { auth.forEach(::header) }.build()
     }
 
-    private fun enrolledOrigin(): HttpUrl {
-        val server = credentials.loadServerUrl() ?: throw IOException("Music library device is not enrolled")
-        require(credentials.loadDevice() != null) { "Music library device is not enrolled" }
-        return (CatalogEndpoint.normalize(server) + "/").toHttpUrl()
-    }
-
-    private fun resolveDownloadUrl(origin: HttpUrl, versionCode: Int, asset: SonorusUpdateAsset): HttpUrl {
-        val resolved = origin.resolve(asset.url) ?: throw IOException("Invalid APK URL")
-        requireDownloadUrl(origin, resolved)
+    private fun resolveDownloadUrl(versionCode: Int, asset: SonorusUpdateAsset): HttpUrl {
+        val resolved = SonorusUpdateEndpoint.origin.resolve(asset.url) ?: throw IOException("Invalid APK URL")
+        require(SonorusUpdateEndpoint.isApkUrl(resolved)) { "Invalid update download URL" }
         val expectedPath = "/v2/app-updates/files/$versionCode/${asset.fileName}"
         require(resolved.encodedPath == expectedPath) { "APK URL does not match signed manifest identity" }
-        require(resolved.query == null && resolved.fragment == null) { "APK URL contains unsupported components" }
         return resolved
-    }
-
-    private fun requireDownloadUrl(origin: HttpUrl, url: HttpUrl) {
-        require(CatalogEndpoint.sameOrigin(url, origin)) { "APK URL changed server origin" }
-        require(url.encodedPath.startsWith("/v2/app-updates/files/")) { "APK URL is outside the update service" }
-        require(url.encodedUsername.isEmpty() && url.encodedPassword.isEmpty()) { "APK URL contains userinfo" }
     }
 
     private companion object {

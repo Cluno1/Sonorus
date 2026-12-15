@@ -30,6 +30,7 @@ import io.github.cluno1.sonorus.core.ProductCapabilities
 import io.github.cluno1.sonorus.R
 import io.github.cluno1.sonorus.activities.MainActivity
 import io.github.cluno1.sonorus.network.SonorusUpdateClient
+import io.github.cluno1.sonorus.network.SonorusUpdateEndpoint
 import io.github.cluno1.sonorus.network.SonorusUpdateFetchResult
 import io.github.cluno1.sonorus.shared.data.model.AppSettings
 import com.google.gson.Gson
@@ -46,6 +47,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import okhttp3.Response
 import java.io.File
@@ -300,7 +302,7 @@ class AppUpdaterViewModel(
     private fun validateDownloadState(state: DownloadState?): Boolean {
         if (state == null) return false
         return state.fileName.matches(Regex("^[A-Za-z0-9._-]+\\.apk$")) &&
-            state.url.isNotBlank() &&
+            state.url.toHttpUrlOrNull()?.let(SonorusUpdateEndpoint::isApkUrl) == true &&
             state.totalBytes > 0 &&
             state.downloadedBytes >= 0 &&
             state.downloadedBytes <= state.totalBytes &&
