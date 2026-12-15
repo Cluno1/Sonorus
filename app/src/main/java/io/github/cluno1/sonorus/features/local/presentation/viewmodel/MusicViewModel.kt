@@ -10308,7 +10308,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
      * its [RhythmQueueEntry], a device or public song does not. [playNext] inserts the batch right after the
      * playing song instead of at the end. See QueueAppend.kt for the invariants.
      */
-    fun appendToQueue(items: List<QueueAppendItem<Song, RhythmQueueEntry>>, skipped: Int, playNext: Boolean = false) {
+    fun appendToQueue(
+        items: List<QueueAppendItem<Song, RhythmQueueEntry>>,
+        skipped: Int,
+        playNext: Boolean = false,
+        startIfIdle: Boolean = true,
+    ) {
         val context = getApplication<Application>()
         val controller = mediaController
         if (controller == null) {
@@ -10368,8 +10373,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 if (controller.playbackState == Player.STATE_IDLE || controller.playbackState == Player.STATE_ENDED) {
+                    if (!startIfIdle) controller.playWhenReady = false
                     controller.prepare()
-                    if (canStartPlayback("appendToQueue")) controller.play()
+                    if (startIfIdle && canStartPlayback("appendToQueue")) controller.play()
                 }
 
                 if (controller.shuffleModeEnabled) {

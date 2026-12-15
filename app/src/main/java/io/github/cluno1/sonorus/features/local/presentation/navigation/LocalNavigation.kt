@@ -5,6 +5,8 @@
 
 package io.github.cluno1.sonorus.features.local.presentation.navigation
 
+import io.github.cluno1.sonorus.shared.presentation.components.player.SongShareDialog
+import io.github.cluno1.sonorus.shared.presentation.components.player.shareSongText
 import io.github.cluno1.sonorus.shared.presentation.components.common.playlistBatchAddMessage
 import io.github.cluno1.sonorus.features.local.presentation.viewmodel.queueWholeCollection
 import io.github.cluno1.sonorus.features.local.presentation.viewmodel.QueueAppendItem
@@ -1451,6 +1453,17 @@ private fun LocalNavigationContent(
         } else if (playNext) viewModel.playNext(song)
         else viewModel.addSongToQueue(song)
     }
+    SongShareDialog(
+        playerReady = playerConnected,
+        libraryReady = localLibraryInitialized,
+        deviceSongs = songs,
+        catalogSongs = catalogSongs,
+        onPlayNow = playNativeSong,
+        onPlayNext = { song ->
+            val item = QueueAppendItem<Song, RhythmQueueEntry>(song, catalogQueueEntryForSong(song))
+            viewModel.appendToQueue(listOf(item), skipped = 0, playNext = true, startIfIdle = false)
+        },
+    )
     val refreshNativeLibrary: () -> Unit = {
         viewModel.refreshLibrary(showMediaScanLoader = false)
         if (catalogState.configured) catalogViewModel.refreshLibrary()
@@ -3904,16 +3917,7 @@ private fun LocalNavigationContent(
                             }
                         },
                         onShare = { song ->
-                            try {
-                                val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                    type = "audio/*"
-                                    putExtra(android.content.Intent.EXTRA_STREAM, song.uri)
-                                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }
-                                context.startActivity(android.content.Intent.createChooser(shareIntent, "Share ${song.title}"))
-                            } catch (e: Exception) {
-                                RhythmMessages.error(context, R.string.materialplayerscreen_unable_to_share_file)
-                            }
+                            shareSongText(context, song)
                         }
                     )
                 }
@@ -4482,16 +4486,7 @@ private fun LocalNavigationContent(
                                 }
                             },
                             onShare = { song ->
-                                try {
-                                    val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                        type = "audio/*"
-                                        putExtra(android.content.Intent.EXTRA_STREAM, song.uri)
-                                        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    }
-                                    context.startActivity(android.content.Intent.createChooser(shareIntent, "Share ${song.title}"))
-                                } catch (e: Exception) {
-                                    RhythmMessages.error(context, R.string.materialplayerscreen_unable_to_share_file)
-                                }
+                                shareSongText(context, song)
                             },
                             onOpenManualMetadata = { song ->
                                 navController.navigateToDeviceManualMetadata(
@@ -4927,17 +4922,7 @@ private fun LocalNavigationContent(
                             }
                         },
                         onShare = { song ->
-                            if (remoteAlbum != null) return@AlbumDetailScreen
-                            try {
-                                val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                    type = "audio/*"
-                                    putExtra(android.content.Intent.EXTRA_STREAM, song.uri)
-                                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }
-                                context.startActivity(android.content.Intent.createChooser(shareIntent, "Share ${song.title}"))
-                            } catch (e: Exception) {
-                                RhythmMessages.error(context, R.string.materialplayerscreen_unable_to_share_file)
-                            }
+                            shareSongText(context, song)
                         },
                         viewModel = viewModel
                     )

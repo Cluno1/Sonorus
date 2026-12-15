@@ -5,6 +5,7 @@
 
 package io.github.cluno1.sonorus.shared.presentation.screens.player
 
+import io.github.cluno1.sonorus.shared.presentation.components.player.shareSongText
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
@@ -613,17 +614,8 @@ fun PlayerScreen(
             onSleepTimer = { showSleepTimerBottomSheet = true },
             onAddToPlaylist = { showAddToPlaylistSheetInternal = true },
             onShareFile = {
-                if (!readOnlyLan) song?.let { currentSong ->
-                    try {
-                        val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                            type = "audio/*"
-                            putExtra(android.content.Intent.EXTRA_STREAM, currentSong.uri)
-                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        context.startActivity(android.content.Intent.createChooser(shareIntent, "Share ${currentSong.title}"))
-                    } catch (_: Exception) {
-                        RhythmMessages.error(context, R.string.materialplayerscreen_unable_to_share_file)
-                    }
+                song?.let { currentSong ->
+                    shareSongText(context, currentSong)
                 }
             },
             onBack = onBack,
@@ -876,16 +868,7 @@ fun PlayerScreen(
                 onSongInfo = { showSongInfoSheet = true },
                 onShareFile = {
                     song?.let { currentSong ->
-                        try {
-                            val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                type = "audio/*"
-                                putExtra(android.content.Intent.EXTRA_STREAM, currentSong.uri)
-                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            context.startActivity(android.content.Intent.createChooser(shareIntent, "Share ${currentSong.title}"))
-                        } catch (_: Exception) {
-                            RhythmMessages.error(context, R.string.materialplayerscreen_unable_to_share_file)
-                        }
+                        shareSongText(context, currentSong)
                     }
                 },
                 haptic = haptic,

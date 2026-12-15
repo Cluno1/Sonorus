@@ -5,6 +5,7 @@
 
 package io.github.cluno1.sonorus.shared.presentation.screens
 
+import io.github.cluno1.sonorus.shared.presentation.components.player.shareSongText
 import io.github.cluno1.sonorus.shared.presentation.components.common.RhythmMessages
 import io.github.cluno1.sonorus.shared.presentation.components.common.displayName
 import io.github.cluno1.sonorus.shared.presentation.components.bottomsheets.AdaptiveSheetScrollContainer
@@ -3097,16 +3098,7 @@ fun UniversalSongOptionsBottomSheet(
                             if (songObj is Song) songObj else (songObj as StreamingSong).toLocalSong()
                         }
                         val onShare = {
-                            try {
-                                val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                    type = "audio/*"
-                                    putExtra(android.content.Intent.EXTRA_STREAM, resolvedSong.uri)
-                                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }
-                                context.startActivity(android.content.Intent.createChooser(shareIntent, "Share ${resolvedSong.title}"))
-                            } catch (e: Exception) {
-                                RhythmMessages.error(context, R.string.materialplayerscreen_unable_to_share_file)
-                            }
+                            shareSongText(context, resolvedSong)
                         }
 
                         val isLocal = songObj is Song

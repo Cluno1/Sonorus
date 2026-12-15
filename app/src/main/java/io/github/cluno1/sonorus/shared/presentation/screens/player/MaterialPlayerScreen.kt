@@ -5,6 +5,7 @@
 
 package io.github.cluno1.sonorus.shared.presentation.screens.player
 
+import io.github.cluno1.sonorus.shared.presentation.components.player.shareSongText
 import io.github.cluno1.sonorus.shared.presentation.components.common.RhythmMessages
 import io.github.cluno1.sonorus.shared.presentation.components.icons.RhythmIcons
 import io.github.cluno1.sonorus.shared.presentation.components.icons.MaterialSymbolIcon
@@ -498,16 +499,7 @@ fun MaterialPlayerScreen(
     
     val shareSong: () -> Unit = {
         song?.let { currentSong ->
-            try {
-                val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                    type = "audio/*"
-                    putExtra(android.content.Intent.EXTRA_STREAM, currentSong.uri)
-                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                context.startActivity(android.content.Intent.createChooser(shareIntent, "Share ${currentSong.title}"))
-            } catch (e: Exception) {
-                RhythmMessages.error(context, R.string.materialplayerscreen_unable_to_share_file)
-            }
+            shareSongText(context, currentSong)
         }
     }
     

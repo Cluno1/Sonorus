@@ -3091,7 +3091,12 @@
     <string name="lyrics_settings_short">设置</string>
     <string name="extrasheet_saved">已保存</string>
     <string name="extrasheet_has_lyrics">已有歌词</string>
-    <string name="extrasheet_share_file">分享文件</string>
+    <string name="extrasheet_share_file">分享歌曲</string>
+    <string name="song_share_hint">复制整段文字，打开 Sonorous 播放。</string>
+    <string name="song_share_now">立即播放</string>
+    <string name="song_share_next">下一首播放</string>
+    <string name="song_share_ignore">忽略</string>
+    <string name="song_share_unavailable">未找到可播放的歌曲版本</string>
     <string name="extrasheet_tempo_pitch">速度与音高</string>
     <string name="player_speed_and_pitch">速度与音高</string>
     <string name="player_sync_speed_pitch">同步速度与音高</string>

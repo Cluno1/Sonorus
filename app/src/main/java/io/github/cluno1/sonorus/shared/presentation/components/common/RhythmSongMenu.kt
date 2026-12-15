@@ -5,6 +5,7 @@
 
 package io.github.cluno1.sonorus.shared.presentation.components.common
 
+import io.github.cluno1.sonorus.shared.presentation.components.player.shareSongText
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -68,16 +69,7 @@ fun RhythmSongMenuContent(
     val haptic = LocalHapticFeedback.current
     val finalOnShare = onShare ?: song?.let { s ->
         {
-            try {
-                val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                    type = "audio/*"
-                    putExtra(android.content.Intent.EXTRA_STREAM, s.uri)
-                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                context.startActivity(android.content.Intent.createChooser(shareIntent, "Share ${s.title}"))
-            } catch (e: Exception) {
-                RhythmMessages.error(context, R.string.materialplayerscreen_unable_to_share_file)
-            }
+            shareSongText(context, s)
         }
     }
     val menuItems = buildList {

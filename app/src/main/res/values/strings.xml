@@ -2771,7 +2771,12 @@
     <string name="action_add_lyrics">Add Lyrics</string>
     <string name="extrasheet_saved">Saved</string>
     <string name="extrasheet_has_lyrics">Has Lyrics</string>
-    <string name="extrasheet_share_file">Share File</string>
+    <string name="extrasheet_share_file">Share song</string>
+    <string name="song_share_hint">Copy this message and open Sonorous to play it.</string>
+    <string name="song_share_now">Play now</string>
+    <string name="song_share_next">Play next</string>
+    <string name="song_share_ignore">Ignore</string>
+    <string name="song_share_unavailable">This song is unavailable.</string>
     <string name="extrasheet_tempo_pitch">Tempo &amp; Pitch</string>
     <string name="player_speed_and_pitch">Speed &amp; Pitch</string>
     <string name="player_sync_speed_pitch">Sync Speed &amp; Pitch</string>
