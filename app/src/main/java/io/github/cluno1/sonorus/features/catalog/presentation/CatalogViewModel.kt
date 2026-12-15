@@ -30,7 +30,6 @@ import io.github.cluno1.sonorus.features.catalog.domain.CatalogIssuedInvite
 import io.github.cluno1.sonorus.features.catalog.domain.CatalogAdminDashboard
 import io.github.cluno1.sonorus.features.catalog.domain.CatalogAdminDevice
 import io.github.cluno1.sonorus.features.catalog.domain.CatalogSmartEnrollmentError
-import io.github.cluno1.sonorus.shared.presentation.components.common.RhythmMessages
 import io.github.cluno1.sonorus.features.catalog.domain.CatalogSmartEnrollmentException
 import io.github.cluno1.sonorus.features.catalog.domain.CatalogSmartEnrollmentText
 import io.github.cluno1.sonorus.features.catalog.data.remote.CatalogEndpoint
