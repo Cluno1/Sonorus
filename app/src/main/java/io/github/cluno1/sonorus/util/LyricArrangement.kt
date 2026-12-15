@@ -49,29 +49,76 @@ internal fun looksLikeReading(original: String, candidate: String): Boolean {
     return parts.size >= 3 && parts.all { it == "n" || it.last() in "aeiouāēīōū" }
 }
 
-// Some LRC exports interleave English and Chinese but stamp the Chinese at the NEXT
-// English start. Require the pattern over the entire lyric body, including its tail.
-// A fixed time offset would fail for short lines and shared timestamps.
+// Credits can contain Han characters even for English songs. Never use them as
+// evidence of either language, and keep them visible in the original order.
+private val credit = Regex(
+    """^(?:(?:lyrics|words|music|written|composed|produced|arranged|translated)(?:\s+by)?|作词|作曲|编曲|制作人|翻译)\s*[:：]""",
+    RegexOption.IGNORE_CASE
+)
+
+private enum class Script { LATIN, HAN, OTHER }
+
+private fun <T> VocalRow<T>.script(): Script = when {
+    !unmarked || text.isBlank() || text.startsWith('(') || text.startsWith('[') ||
+        text.hasKana() || credit.containsMatchIn(text) ||
+        (start == 0L && " - " in text) -> Script.OTHER
+    text.hasHan() -> Script.HAN
+    LyricsParser.isLatinBased(text) -> Script.LATIN
+    else -> Script.OTHER
+}
+
+// Match adjacent source rows before grouping by time. A standalone English ad-lib
+// stays on its own. Require repeated next-start evidence inside each plain section.
 private fun <T> pairShiftedLyrics(rows: List<VocalRow<T>>): List<VocalRow<T>> {
-    val first = rows.indexOfFirst { it.text.hasHan() } - 1
-    val size = rows.size - first
-    if (first < 0 || size < 8 || size % 2 != 0) return rows
-    var shifted = 0
-    for (i in first until rows.size step 2) {
-        val original = rows[i]
-        val chinese = rows[i + 1]
-        if (!original.unmarked || !chinese.unmarked ||
-            !LyricsParser.isLatinBased(original.text) || !chinese.text.hasHan() ||
-            chinese.text.hasKana() || chinese.start < original.start ||
-            chinese.text.startsWith('(') || chinese.text.startsWith('[') ||
-            (i + 2 < rows.size && chinese.start != rows[i + 2].start)
-        ) return rows
-        if (chinese.start > original.start) shifted++
+    val scripts = rows.map { it.script() }
+    val output = ArrayList<VocalRow<T>>(rows.size)
+    var i = 0
+    while (i < rows.size) {
+        if (scripts[i] != Script.LATIN) {
+            output += rows[i++]
+            continue
+        }
+        val start = i
+        var pairs = 0
+        var delayed = 0
+        while (i < rows.size && scripts[i] == Script.LATIN) {
+            if (scripts.getOrNull(i + 1) != Script.HAN) {
+                i++
+                continue
+            }
+            val original = rows[i]
+            val translation = rows[i + 1]
+            val next = rows.getOrNull(i + 2)
+            if (translation.start < original.start ||
+                (translation.start > original.start && next != null &&
+                    scripts[i + 2] == Script.LATIN && translation.start != next.start)
+            ) {
+                i++
+                break
+            }
+            pairs++
+            if (translation.start > original.start) delayed++
+            i += 2
+        }
+        // Chinese-first translations at equal timestamps look shifted if the
+        // first Chinese row is skipped. Protect both boundaries.
+        val reversed = (start > 0 && scripts[start - 1] == Script.HAN &&
+            rows[start - 1].start == rows[start].start) ||
+            (i > start + 1 && scripts[i - 1] == Script.LATIN &&
+                scripts[i - 2] == Script.HAN && rows[i - 2].start == rows[i - 1].start)
+        if (reversed || pairs < 4 || delayed < 3 || delayed * 2 < pairs) {
+            output.addAll(rows.subList(start, i))
+            continue
+        }
+        var j = start
+        while (j < i) {
+            val original = rows[j++]
+            output += if (j < i && scripts[j] == Script.HAN) {
+                original.copy(translation = rows[j++].text)
+            } else original
+        }
     }
-    if (shifted < 3 || shifted * 4 < size) return rows
-    return rows.take(first) + (first until rows.size step 2).map { i ->
-        rows[i].copy(translation = rows[i + 1].text)
-    }
+    return output
 }
 
 internal fun <T> arrangeLyrics(input: List<VocalRow<T>>): List<VocalRow<T>> {

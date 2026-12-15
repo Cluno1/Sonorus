@@ -112,4 +112,44 @@ class LyricArrangementTest {
         assertEquals(TextAlign.Center, timeline.alignment(3, true, TextAlign.End))
         assertEquals(TextAlign.Center, timeline.alignment(1, false, TextAlign.Center))
     }
+
+    @Test
+    fun skipLocalizedTitleAndKeepAdLibsWithoutBreakingLaterPairs() {
+        val lrc = """
+            [ti:Example]
+            [00:00.00]Example (例子) - Singer
+            [00:03.00]Lyrics by：Writer
+            [00:04.00]Night falls
+            [00:06.00]夜幕降临
+            [00:06.00]Oh oh
+            [00:07.00]Yeah
+            [00:07.00]The river
+            [00:09.00]小河
+            [00:09.00]A light
+            [00:09.00]灯火
+            [00:09.00]One boat
+            [00:11.00]一艘船
+            [00:11.00]The end
+            [00:15.00]结束
+        """.trimIndent()
+        val lines = LyricsParser.parseLyrics(lrc)
+        assertEquals(listOf("夜幕降临", "小河", "灯火", "一艘船", "结束"), lines.mapNotNull { it.translation })
+        assertEquals(listOf("Oh oh", "Yeah"), lines.filter { it.timestamp >= 4000 && it.translation == null }.map { it.text })
+        assertEquals(11000L, lines.last().timestamp)
+        assertEquals(lines.map { it.translation }, LyricsParser.parseEnhancedLRC(lrc).map { it.translation })
+    }
+
+    @Test
+    fun chineseOriginalWithSameTimeEnglishIsNotShiftedByOne() {
+        val rows = (1..7).flatMap { i ->
+            listOf("[00:0$i.00]中文$i", "[00:0$i.00]Line $i")
+        }
+        val lines = LyricsParser.parseLyrics(rows.joinToString("\n"))
+        assertEquals(7, lines.size)
+        lines.forEachIndexed { index, line ->
+            val number = index + 1
+            assertEquals("中文$number", line.text)
+            assertEquals("Line $number", line.translation)
+        }
+    }
 }
