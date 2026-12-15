@@ -27,7 +27,7 @@ enum class LyricsTranslationMode {
 
 /**
  * Texts to draw for one lyric line: `first` is the main line, `second` (both mode only) goes
- * below it at the same text size. A line without a translation always shows its original.
+ * below it at 75% size. A line without a translation always shows its original.
  */
 fun lyricLineTexts(
     original: String,
@@ -42,14 +42,21 @@ fun lyricLineTexts(
     }
 }
 
-/** True when at least one parsed line carries a translation, i.e. the 原/译/原译 menu is useful. */
-fun lyricsHaveTranslation(lyrics: LyricsData?): Boolean {
-    if (lyrics == null || !lyrics.hasLyrics() || lyrics.isErrorMessage()) return false
-    lyrics.getWordByWordLyricsOrNull()?.let { wordByWord ->
-        val lines = runCatching { RhythmLyricsParser.parseWordByWordLyrics(wordByWord) }.getOrNull().orEmpty()
-        if (lines.any { !it.translation.isNullOrBlank() }) return true
+data class LyricExtras(val translation: Boolean = false, val romanization: Boolean = false)
+
+fun lyricsExtras(lyrics: LyricsData?): LyricExtras {
+    if (lyrics == null || !lyrics.hasLyrics() || lyrics.isErrorMessage()) return LyricExtras()
+    lyrics.getWordByWordLyricsOrNull()?.let { json ->
+        val lines = RhythmLyricsParser.parseWordByWordLyrics(json)
+        if (lines.isNotEmpty()) return LyricExtras(
+            lines.any { !it.translation.isNullOrBlank() },
+            lines.any { !it.romanization.isNullOrBlank() }
+        )
     }
-    val text = lyrics.getBestLyrics() ?: return false
-    return runCatching { LyricsParser.parseLyrics(text) }.getOrNull().orEmpty()
-        .any { !it.translation.isNullOrBlank() }
+    val text = lyrics.getBestLyrics() ?: return LyricExtras()
+    val lines = runCatching { LyricsParser.parseLyrics(text) }.getOrNull().orEmpty()
+    return LyricExtras(
+        lines.any { !it.translation.isNullOrBlank() },
+        lines.any { !it.romanization.isNullOrBlank() }
+    )
 }

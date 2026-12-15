@@ -33,9 +33,6 @@ object LyricsParser {
     // Enhanced LRC word-level timestamp pattern: <mm:ss.xx> or <mm:ss.xxx>
     private val wordTimestampPattern = Pattern.compile("<(\\d{1,3}):(\\d{2})(?:\\.(\\d{2,3}))?>")
     
-    // Pattern to detect voice tags in lyrics text (e.g., "v1: text" or "v2: text")
-    private val voiceTagInLinePattern = Pattern.compile("^(v\\d+):\\s*(.*)$", Pattern.CASE_INSENSITIVE)
-
     private val splitWordStopWords = setOf(
         "a", "an", "and", "as", "at", "be", "but", "by", "can", "could", "did",
         "do", "does", "for", "from", "had", "has", "have", "he", "her", "him",
@@ -51,22 +48,6 @@ object LyricsParser {
         return wordTimestampPattern.matcher(lrcContent).find()
     }
     
-    /**
-     * Extract voice tag and text from a line
-     * @param text The lyrics text that may contain voice tag
-     * @return Pair of (voiceTag, cleanedText) or (null, originalText)
-     */
-    private fun extractVoiceTag(text: String): Pair<String?, String> {
-        val matcher = voiceTagInLinePattern.matcher(text.trim())
-        return if (matcher.matches()) {
-            val voiceTag = matcher.group(1) ?: ""
-            val cleanedText = matcher.group(2) ?: text
-            Pair(voiceTag.lowercase(), cleanedText.trim())
-        } else {
-            Pair(null, text)
-        }
-    }
-
     /**
      * Normalizes lyric text that has been split into fragments like "some thing" or "catch ing".
      * This keeps plain synced LRC lines readable when the source exported word fragments.
@@ -151,238 +132,7 @@ object LyricsParser {
         }
     }
     
-    /**
-     * Separate main lyrics from translation and romanization lines
-     * @param lines List of text lines (first is main lyrics, rest may be translations/romanizations)
-     * @return Triple of (mainText, translation, romanization)
-     */
-    private fun separateTranslation(lines: List<String>): Triple<String, String?, String?> {
-        if (lines.isEmpty()) return Triple("", null, null)
-
-        val normalizedLines = lines
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-
-        if (normalizedLines.isEmpty()) return Triple("", null, null)
-        if (normalizedLines.size == 1) return Triple(normalizedLines[0], null, null)
-
-        val mainIndex = normalizedLines.indices
-            .maxByOrNull { mainLineScore(normalizedLines[it]) }
-            ?: 0
-
-        val mainText = normalizedLines[mainIndex]
-        var translation: String? = null
-        var romanization: String? = null
-        
-        // Process additional lines relative to selected main text
-        normalizedLines.forEachIndexed { index, rawLine ->
-            if (index == mainIndex) return@forEachIndexed
-
-            val line = rawLine.trim()
-            if (line.isEmpty()) return@forEachIndexed
-            
-            // Detect translation patterns:
-            // 1. Parentheses: (Translation text)
-            // 2. Square brackets: [Translation text]
-            // 3. Other languages (contains non-ASCII characters different from main text)
-            when {
-                line.startsWith("(") && line.endsWith(")") -> {
-                    translation = appendSupplementalUnique(
-                        translation,
-                        line.substring(1, line.length - 1).trim()
-                    ).ifBlank { null }
-                }
-                line.startsWith("[") && line.endsWith("]") -> {
-                    romanization = appendSupplementalUnique(
-                        romanization,
-                        line.substring(1, line.length - 1).trim()
-                    ).ifBlank { null }
-                }
-                // If main text has non-Latin script and candidate line is Latin-based (e.g. Romaji/Pinyin/Romaja),
-                // it is romanization (even with CJK/full-width punctuation like 、 or 。 or accented chars)
-                hasNonLatinScript(mainText) && isLatinBased(line) -> {
-                    romanization = appendSupplementalUnique(romanization, line).ifBlank { null }
-                }
-                // If main text is Latin and this line has non-Latin, it's likely translation
-                isLatinBased(mainText) && hasNonLatinScript(line) -> {
-                    translation = appendSupplementalUnique(translation, line).ifBlank { null }
-                }
-                // If main text has non-ASCII and candidate line has no non-Latin letters, it's romanization
-                mainText.any { it.code > 127 } && !hasNonLatinScript(line) && line.any { it.isLetter() } -> {
-                    romanization = appendSupplementalUnique(romanization, line).ifBlank { null }
-                }
-                // Otherwise, treat as translation
-                else -> {
-                    translation = appendSupplementalUnique(translation, line).ifBlank { null }
-                }
-            }
-        }
-        
-        return Triple(mainText, translation, romanization)
-    }
-
-    private fun mainLineScore(line: String): Int {
-        val trimmed = line.trim()
-        if (trimmed.isEmpty()) return Int.MIN_VALUE
-
-        var score = 0
-
-        if (trimmed.startsWith("(") && trimmed.endsWith(")") && trimmed.length > 2) {
-            score -= 120
-        }
-
-        if (trimmed.startsWith("[") && trimmed.endsWith("]") && trimmed.length > 2) {
-            score -= 100
-        }
-
-        if (voiceTagInLinePattern.matcher(trimmed).matches()) {
-            score += 20
-        }
-
-        val nonWhitespaceChars = trimmed.count { !it.isWhitespace() }
-        val lettersDigits = trimmed.count { it.isLetterOrDigit() }
-        val singleCharTokens = trimmed.split(Regex("\\s+")).count { it.length == 1 }
-
-        score += nonWhitespaceChars
-        score += lettersDigits * 2
-        score -= singleCharTokens * 3
-
-        return score
-    }
-
-    private fun isLikelySupplementalLine(mainText: String, candidateLine: String): Boolean {
-        val trimmedCandidate = candidateLine.trim()
-        if (trimmedCandidate.isEmpty()) return false
-
-        if (trimmedCandidate.startsWith("(") && trimmedCandidate.endsWith(")") && trimmedCandidate.length > 2) {
-            return true
-        }
-
-        if (trimmedCandidate.startsWith("[") && trimmedCandidate.endsWith("]") && trimmedCandidate.length > 2) {
-            return true
-        }
-
-        val mainHasNonLatin = hasNonLatinScript(mainText)
-        val candidateIsLatin = isLatinBased(trimmedCandidate)
-        val candidateHasNonLatin = hasNonLatinScript(trimmedCandidate)
-        if ((mainHasNonLatin && candidateIsLatin) || (isLatinBased(mainText) && candidateHasNonLatin)) {
-            return true
-        }
-
-        val mainHasNonAscii = mainText.any { it.code > 127 }
-        val candidateHasNonAscii = trimmedCandidate.any { it.code > 127 }
-        return mainHasNonAscii != candidateHasNonAscii
-    }
-
-    private fun isLikelyDuplicateLine(mainText: String, candidateLine: String): Boolean {
-        val mainCanonical = canonicalText(mainText)
-        val candidateCanonical = canonicalText(candidateLine)
-        if (mainCanonical.isEmpty() || candidateCanonical.isEmpty()) return false
-
-        if (mainCanonical == candidateCanonical) return true
-
-        val minLength = minOf(mainCanonical.length, candidateCanonical.length)
-        return minLength >= 6 && (
-            mainCanonical.contains(candidateCanonical) ||
-                candidateCanonical.contains(mainCanonical)
-            )
-    }
-
-    private fun pickPreferredDuplicateMain(existingMain: String, candidateMain: String): String {
-        val existing = existingMain.trim()
-        val candidate = candidateMain.trim()
-
-        val existingScore = mainLineScore(existing)
-        val candidateScore = mainLineScore(candidate)
-
-        if (candidateScore > existingScore + 2) return candidate
-        if (existingScore > candidateScore + 2) return existing
-
-        val existingSpaceCount = existing.count { it.isWhitespace() }
-        val candidateSpaceCount = candidate.count { it.isWhitespace() }
-
-        return when {
-            candidateSpaceCount < existingSpaceCount -> candidate
-            candidateSpaceCount > existingSpaceCount -> existing
-            candidate.length < existing.length -> candidate
-            else -> existing
-        }
-    }
-
-    private fun canonicalText(text: String): String {
-        return text
-            .lowercase()
-            .filter { it.isLetterOrDigit() }
-    }
-
-    private fun appendSupplementalUnique(existing: String?, incoming: String): String {
-        val incomingTrimmed = incoming.trim()
-        if (incomingTrimmed.isEmpty()) return existing.orEmpty()
-
-        val incomingCanonical = canonicalText(incomingTrimmed)
-        val existingCanonicals = existing
-            ?.lineSequence()
-            ?.map { canonicalText(it) }
-            ?.filter { it.isNotEmpty() }
-            ?.toSet()
-            ?: emptySet()
-
-        if (incomingCanonical.isNotEmpty() && incomingCanonical in existingCanonicals) {
-            return existing.orEmpty()
-        }
-
-        return if (existing.isNullOrBlank()) {
-            incomingTrimmed
-        } else {
-            "$existing\n$incomingTrimmed"
-        }
-    }
-
-    private fun mergeSupplemental(existing: String?, incoming: String?): String? {
-        val merged = appendSupplementalUnique(existing, incoming.orEmpty())
-        return merged.takeIf { it.isNotBlank() }
-    }
-
-    private fun mergeDuplicateLyricLines(lines: List<LyricLine>): List<LyricLine> {
-        return lines
-            .groupBy { it.timestamp to it.text }
-            .values
-            .map { duplicates ->
-                duplicates.reduce { acc, item ->
-                    acc.copy(
-                        voiceTag = acc.voiceTag ?: item.voiceTag,
-                        translation = mergeSupplemental(acc.translation, item.translation),
-                        romanization = mergeSupplemental(acc.romanization, item.romanization)
-                    )
-                }
-            }
-            .sortedBy { it.timestamp }
-    }
-
-    /**
-     * Parse LRC format lyrics into structured lyric lines with timestamps.
-     * 
-     * Supports multi-line lyrics where untimestamped lines following a timestamped line
-     * are combined with the timestamped line using newline separators. This enables:
-     * - Translations: [00:00.74]Original text\n(Translation)
-     * - Romanizations: [00:00.74]Original text\nRomanization
-     * - Multi-line verses: [00:00.74]Line 1\nLine 2\nLine 3
-     * 
-     * Example input:
-     * ```
-     * [00:00.74]I've been trying to be every man you saw in me
-     * (He estado intentando ser cada hombre que viste en mí)
-     * [00:05.20]But in my eyes I just flicker out
-     * (Pero en mis ojos solo parpadeo)
-     * ```
-     * 
-     * Output:
-     * - LyricLine(timestamp=740, text="I've been trying...\n(He estado...)")
-     * - LyricLine(timestamp=5200, text="But in my eyes...\n(Pero en mis ojos...)")
-     * 
-     * @param lrcContent The LRC format lyrics string
-     * @return List of parsed lyric lines sorted by timestamp
-     */
+    /** One line per vocal part, with its own optional translation and reading. */
     fun parseLyrics(lrcContent: String): List<LyricLine> {
         if (lrcContent.isBlank()) return emptyList()
         val trim = runCatching { AppSettings.getInstance(io.github.cluno1.sonorus.RhythmApplication.instance).trimLyrics.value }.getOrDefault(true)
@@ -391,62 +141,18 @@ object LyricsParser {
         val parsed = LrcUtils.parseLyrics(lrcContent, audioMimeType = null, parserOptions = options, format = LrcUtils.LyricFormat.LRC)
         
         if (parsed is SemanticLyrics.SyncedLyrics) {
-            val grouped = parsed.text.groupBy { it.start }
-            return grouped.map { (start, lines) ->
-                val mainLine = lines.firstOrNull { !it.isTranslated } ?: lines.first()
-                val mainText = mainLine.text.trim()
-                
-                var translation: String? = null
-                var romanization: String? = null
-                
-                lines.forEach { lineObj ->
-                    if (lineObj == mainLine) return@forEach
-                    val line = lineObj.text.trim()
-                    if (line.isEmpty()) return@forEach
-                    
-                    when {
-                        line.startsWith("(") && line.endsWith(")") -> {
-                            translation = appendSupplementalUnique(
-                                translation,
-                                line.substring(1, line.length - 1).trim()
-                            ).ifBlank { null }
-                        }
-                        line.startsWith("[") && line.endsWith("]") -> {
-                            romanization = appendSupplementalUnique(
-                                romanization,
-                                line.substring(1, line.length - 1).trim()
-                            ).ifBlank { null }
-                        }
-                        // If main text has non-Latin script and candidate line is Latin-based (e.g. Romaji/Pinyin/Romaja),
-                        // it is romanization (even with CJK/full-width punctuation like 、 or 。 or accented chars)
-                        hasNonLatinScript(mainText) && isLatinBased(line) -> {
-                            romanization = appendSupplementalUnique(romanization, line).ifBlank { null }
-                        }
-                        // If main text is Latin and this line has non-Latin, it's likely translation
-                        isLatinBased(mainText) && hasNonLatinScript(line) -> {
-                            translation = appendSupplementalUnique(translation, line).ifBlank { null }
-                        }
-                        // If main text has non-ASCII and candidate line has no non-Latin letters, it's romanization
-                        mainText.any { it.code > 127 } && !hasNonLatinScript(line) && line.any { it.isLetter() } -> {
-                            romanization = appendSupplementalUnique(romanization, line).ifBlank { null }
-                        }
-                        // Otherwise, treat as translation
-                        else -> {
-                            translation = appendSupplementalUnique(translation, line).ifBlank { null }
-                        }
-                    }
-                }
-                
-                val (voiceTag, cleanedText) = extractVoiceTag(mainText)
+            return parsed.arrangedLines().map { row ->
+                val main = row.source
                 LyricLine(
-                    timestamp = start.toLong(),
-                    text = cleanedText,
-                    voiceTag = voiceTag ?: mainLine.speaker?.name?.lowercase(),
-                    translation = translation,
-                    romanization = romanization,
-                    endTime = if (mainLine.end > 0uL && !mainLine.endIsImplicit) mainLine.end.toLong() else null
+                    timestamp = row.start,
+                    text = row.text,
+                    voiceTag = row.voice,
+                    translation = row.translation,
+                    romanization = row.romanization,
+                    endTime = main.end.takeIf { it > 0uL && !main.endIsImplicit }?.toLong(),
+                    background = row.background
                 )
-            }.sortedBy { it.timestamp }
+            }
         }
         return emptyList()
     }
@@ -485,52 +191,8 @@ object LyricsParser {
         val parsed = LrcUtils.parseLyrics(lrcContent, audioMimeType = null, parserOptions = options, format = LrcUtils.LyricFormat.LRC)
         
         if (parsed is SemanticLyrics.SyncedLyrics) {
-            val grouped = parsed.text.groupBy { it.start }
-            return grouped.map { (start, lines) ->
-                val mainLine = lines.firstOrNull { !it.isTranslated } ?: lines.first()
-                val mainText = mainLine.text.trim()
-                
-                var translation: String? = null
-                var romanization: String? = null
-                
-                lines.forEach { lineObj ->
-                    if (lineObj == mainLine) return@forEach
-                    val line = lineObj.text.trim()
-                    if (line.isEmpty()) return@forEach
-                    
-                    when {
-                        line.startsWith("(") && line.endsWith(")") -> {
-                            translation = appendSupplementalUnique(
-                                translation,
-                                line.substring(1, line.length - 1).trim()
-                            ).ifBlank { null }
-                        }
-                        line.startsWith("[") && line.endsWith("]") -> {
-                            romanization = appendSupplementalUnique(
-                                romanization,
-                                line.substring(1, line.length - 1).trim()
-                            ).ifBlank { null }
-                        }
-                        // If main text has non-Latin script and candidate line is Latin-based (e.g. Romaji/Pinyin/Romaja),
-                        // it is romanization (even with CJK/full-width punctuation like 、 or 。 or accented chars)
-                        hasNonLatinScript(mainText) && isLatinBased(line) -> {
-                            romanization = appendSupplementalUnique(romanization, line).ifBlank { null }
-                        }
-                        // If main text is Latin and this line has non-Latin, it's likely translation
-                        isLatinBased(mainText) && hasNonLatinScript(line) -> {
-                            translation = appendSupplementalUnique(translation, line).ifBlank { null }
-                        }
-                        // If main text has non-ASCII and candidate line has no non-Latin letters, it's romanization
-                        mainText.any { it.code > 127 } && !hasNonLatinScript(line) && line.any { it.isLetter() } -> {
-                            romanization = appendSupplementalUnique(romanization, line).ifBlank { null }
-                        }
-                        // Otherwise, treat as translation
-                        else -> {
-                            translation = appendSupplementalUnique(translation, line).ifBlank { null }
-                        }
-                    }
-                }
-                
+            return parsed.arrangedLines().map { row ->
+                val mainLine = row.source
                 val mlWords = mainLine.words
                 val enhancedWords = mlWords?.mapIndexed { idx, word ->
                     val rawText = mainLine.text.substring(word.charRange)
@@ -575,8 +237,11 @@ object LyricsParser {
                     words = enhancedWords,
                     lineTimestamp = mainLine.start.toLong(),
                     lineEndtime = mainLine.end.toLong(),
-                    translation = translation,
-                    romanization = romanization
+                    translation = row.translation,
+                    romanization = row.romanization,
+                    voiceTag = row.voice,
+                    background = row.background,
+                    endIsImplicit = mainLine.endIsImplicit
                 )
             }.sortedBy { it.lineTimestamp }
         }
@@ -631,7 +296,8 @@ data class LyricLine(
     @SerializedName("voiceTag") val voiceTag: String? = null, // Voice tag (v1, v2, v3, etc.) for multi-voice lyrics
     @SerializedName("translation") val translation: String? = null, // Translation text (if present)
     @SerializedName("romanization") val romanization: String? = null, // Romanization text (if present)
-    @SerializedName("endTime") val endTime: Long? = null
+    @SerializedName("endTime") val endTime: Long? = null,
+    @SerializedName("background") val background: Boolean = false
 )
 
 /**
@@ -642,7 +308,10 @@ data class EnhancedLyricLine(
     @SerializedName("lineTimestamp") val lineTimestamp: Long,
     @SerializedName("lineEndtime") val lineEndtime: Long,
     @SerializedName("translation") val translation: String? = null,
-    @SerializedName("romanization") val romanization: String? = null
+    @SerializedName("romanization") val romanization: String? = null,
+    @SerializedName("voiceTag") val voiceTag: String? = null,
+    @SerializedName("background") val background: Boolean = false,
+    @SerializedName("endIsImplicit") val endIsImplicit: Boolean = false
 )
 
 /**

@@ -556,9 +556,11 @@ fun LyricsSettingsScreen(onBackClick: () -> Unit) {
                                             items = listOf(
                                                 context.getString(R.string.alignment_left),
                                                 context.getString(R.string.alignment_center),
-                                                context.getString(R.string.alignment_right)
+                                                context.getString(R.string.alignment_right),
+                                                context.getString(R.string.settings_rhythm_guard_mode_auto)
                                             ),
                                             selectedIndex = when (playerLyricsAlignment) {
+                                                "AUTO" -> 3
                                                 "START" -> 0
                                                 "END" -> 2
                                                 else -> 1
@@ -566,6 +568,7 @@ fun LyricsSettingsScreen(onBackClick: () -> Unit) {
                                             onItemClick = { index ->
                                                 HapticUtils.performHapticFeedback(context, hapticFeedback, HapticType.LIGHT)
                                                 appSettings.setPlayerLyricsAlignment(when (index) {
+                                                    3 -> "AUTO"
                                                     0 -> "START"
                                                     2 -> "END"
                                                     else -> "CENTER"

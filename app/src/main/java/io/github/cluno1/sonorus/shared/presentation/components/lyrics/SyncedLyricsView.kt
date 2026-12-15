@@ -81,7 +81,7 @@ private suspend fun LazyListState.animateToSyncedItemWithCatchUp(
     animateScrollToItem(safeTargetIndex, scrollOffset = scrollOffset)
 }
 
-private fun buildSyncedLyricsItems(lines: List<LyricLine>): List<SyncedLyricsItem> {
+private fun buildSyncedLyricsItems(lines: List<LyricLine>, timeline: VocalTimeline): List<SyncedLyricsItem> {
     val filtered = lines.mapIndexedNotNull { i, line ->
         if (line.text.isNotBlank()) i to line else null
     }
@@ -104,11 +104,11 @@ private fun buildSyncedLyricsItems(lines: List<LyricLine>): List<SyncedLyricsIte
         filtered.forEachIndexed { idx, (origIdx, line) ->
             add(SyncedLyricsItem.Line(line, origIdx))
 
-            if (idx < filtered.lastIndex) {
+            if (idx < filtered.lastIndex && !timeline.sameGroup(origIdx, filtered[idx + 1].first)) {
                 val nextLine = filtered[idx + 1].second
                 val intervalToNext = nextLine.timestamp - line.timestamp
 
-                var explicitGapStart: Long? = line.endTime
+                var explicitGapStart = timeline.groupEnd(origIdx)?.coerceAtLeast(line.timestamp)
                 if (explicitGapStart == null) {
                     for (i in origIdx + 1 until filtered[idx + 1].first) {
                         if (lines[i].text.isBlank()) {
@@ -183,6 +183,7 @@ fun SyncedLyricsView(
     }
 
     val appSettings = remember(context) { AppSettings.getInstance(context) }
+    val lyricAlignment by appSettings.playerLyricsAlignment.collectAsState()
     val lyricBoldVal by appSettings.lyricBold.collectAsState()
     val lyricNoAnimationVal by appSettings.lyricNoAnimation.collectAsState()
     val tapLyricsToSeek by appSettings.tapLyricsToSeek.collectAsState()
@@ -190,8 +191,11 @@ fun SyncedLyricsView(
     // Track previous line for smooth transitions
     val previousLineIndex = remember { mutableIntStateOf(-1) }
 
+    val timeline = remember(parsedLyrics) {
+        VocalTimeline(parsedLyrics.map { VocalPart(it.timestamp, it.endTime, it.voiceTag, it.background) })
+    }
     val lyricsItems = remember(parsedLyrics) {
-        buildSyncedLyricsItems(parsedLyrics)
+        buildSyncedLyricsItems(parsedLyrics, timeline)
     }
 
     val lineToItemIndex = remember(lyricsItems) {
@@ -216,11 +220,7 @@ fun SyncedLyricsView(
     }
 
     // Find current line index (using adjustedPlaybackTime for sync offset)
-    val currentLineIndex by remember(adjustedPlaybackTime, parsedLyrics) {
-        derivedStateOf {
-            parsedLyrics.indexOfLast { it.timestamp <= adjustedPlaybackTime }
-        }
-    }
+    val currentLineIndex = timeline.current(adjustedPlaybackTime)
 
     // Pause auto-scrolling when user manually scrolls
     val isDragged by listState.interactionSource.collectIsDraggedAsState()
@@ -336,15 +336,15 @@ fun SyncedLyricsView(
                             line = item.line,
                             index = item.index,
                             currentLineIndex = currentLineIndex,
-                            inGap = isInGap,
+                            isCurrentLine = !isInGap && timeline.active(item.index, currentLineIndex, adjustedPlaybackTime),
                             currentPlaybackTime = adjustedPlaybackTime,
                             parsedLyrics = parsedLyrics,
                             onSeek = handleSeek,
                             showTranslation = showTranslation,
                             translationOnly = translationOnly,
                             showRomanization = showRomanization,
-                            textSizeMultiplier = textSizeMultiplier,
-                            textAlignment = textAlignment,
+                            textSizeMultiplier = textSizeMultiplier * (if (item.line.background) 0.84f else 1f),
+                            textAlignment = timeline.alignment(item.index, lyricAlignment == "AUTO", textAlignment),
                             onTapLyricsView = onTapLyricsView,
                             lyricBold = lyricBoldVal,
                             noAnimation = lyricNoAnimationVal,
@@ -443,7 +443,7 @@ private fun SyncedLyricItem(
     line: io.github.cluno1.sonorus.util.LyricLine,
     index: Int,
     currentLineIndex: Int,
-    inGap: Boolean,
+    isCurrentLine: Boolean,
     currentPlaybackTime: Long,
     parsedLyrics: List<io.github.cluno1.sonorus.util.LyricLine>,
     onSeek: ((Long) -> Unit)?,
@@ -459,12 +459,11 @@ private fun SyncedLyricItem(
     activeColor: Color? = null,
     subtitleColor: Color? = null
 ) {
-    val isCurrentLine = !inGap && currentLineIndex == index
     val isPreviousLine = currentLineIndex == index + 1
     val isNextLine = currentLineIndex == index - 1
     
     // Distance-based effects
-    val distanceFromCurrent = abs(index - currentLineIndex).coerceAtLeast(if (inGap) 1 else 0)
+    val distanceFromCurrent = abs(index - currentLineIndex).coerceAtLeast(if (isCurrentLine) 0 else 1)
     
     // Calculate progress through current line
     val progressToNextLine = if (isCurrentLine && index + 1 < parsedLyrics.size) {
@@ -521,16 +520,16 @@ private fun SyncedLyricItem(
         isCurrentLine -> {
             // Apply different colors based on voice tag
             when (line.voiceTag) {
-                "v2" -> activeColor ?: MaterialTheme.colorScheme.secondary // Different color for second voice
-                "v3" -> activeColor ?: MaterialTheme.colorScheme.tertiary  // Third voice
+                "v2" -> MaterialTheme.colorScheme.secondary // Different color for second voice
+                "v3" -> MaterialTheme.colorScheme.tertiary  // Third voice
                 else -> activeColor ?: MaterialTheme.colorScheme.primary   // Default/v1
             }
         }
         else -> {
             // Inactive lines also get subtle voice coloring (alpha applied via modifier)
             when (line.voiceTag) {
-                "v2" -> activeColor ?: MaterialTheme.colorScheme.secondary
-                "v3" -> activeColor ?: MaterialTheme.colorScheme.tertiary
+                "v2" -> MaterialTheme.colorScheme.secondary
+                "v3" -> MaterialTheme.colorScheme.tertiary
                 else -> textColor ?: MaterialTheme.colorScheme.onSurface
             }
         }
@@ -559,7 +558,7 @@ private fun SyncedLyricItem(
                 onSeek?.invoke(line.timestamp)
                 onTapLyricsView?.invoke()
             }
-            .padding(vertical = 14.dp, horizontal = 20.dp)
+            .padding(vertical = if (line.background) 3.dp else 14.dp, horizontal = 20.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -568,8 +567,6 @@ private fun SyncedLyricItem(
             .alpha(alpha),
         horizontalAlignment = columnAlignment
     ) {
-        // issue 163: 原 / 译 / 原译 — in both mode the translation uses the main line's size,
-        // so neither language is shown larger than the other.
         val (primaryText, secondaryText) = lyricLineTexts(
             original = line.text,
             translation = line.translation,
@@ -593,7 +590,7 @@ private fun SyncedLyricItem(
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = secondaryText,
-                style = mainLineStyle,
+                style = mainLineStyle.translationStyle(),
                 color = lineColor.copy(alpha = 0.78f),
                 textAlign = textAlignment,
                 modifier = Modifier.fillMaxWidth()

@@ -15,7 +15,6 @@ import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.extractor.metadata.id3.BinaryFrame
 import androidx.media3.extractor.metadata.id3.TextInformationFrame
 import androidx.media3.extractor.metadata.vorbis.VorbisComment
-import com.google.gson.Gson
 import io.github.cluno1.sonorus.util.SemanticLyrics.SyncedLyrics
 import java.io.File
 import java.nio.charset.Charset
@@ -190,56 +189,28 @@ object LrcUtils {
         }
         if (!hasRealWordTiming) return null
 
-        val rhythmWordLines = syncedLyrics.text.mapNotNull { line ->
-            // Skip instrumental / gap lines — leave them as timing gaps
-            if (isInstrumentalLine(line.text)) return@mapNotNull null
-
-            val words = line.words
-            val wordMaps: List<Map<String, Any>> = if (words != null) {
-                // Real word-by-word data from the parser
-                words.mapNotNull { word ->
-                    val text = try {
-                        line.text.substring(word.charRange)
-                    } catch (e: Exception) { "" }
-                    if (text.isBlank() || isInstrumentalLine(text)) return@mapNotNull null
-                    mapOf(
-                        "text" to text,
-                        "part" to false,
-                        "timestamp" to word.begin.toLong(),
-                        "endtime" to (word.endInclusive ?: word.begin).toLong()
-                    )
-                }
-            } else {
-                val trimmed = line.text.trim()
-                if (trimmed.isBlank()) return@mapNotNull null
-                listOf(
-                    mapOf(
-                        "text" to trimmed,
-                        "part" to false,
-                        "timestamp" to line.start.toLong(),
-                        "endtime" to if (line.end > line.start) (line.end - 1uL).toLong()
-                                     else line.start.toLong()
-                    )
-                )
-            }
-
-            if (wordMaps.isEmpty()) return@mapNotNull null
-
-            val lineEndtime = wordMaps.maxOfOrNull {
-                (it["endtime"] as? Long) ?: 0L
-            } ?: line.end.toLong()
-
-            val bgList = if (line.isTranslated) listOf("(${line.text.trim()})") else null
-
-            mutableMapOf<String, Any?>(
-                "text" to wordMaps,
-                "background" to false,
-                "backgroundText" to bgList,
-                "timestamp" to line.start.toLong(),
-                "endtime" to lineEndtime,
-                "endIsImplicit" to line.endIsImplicit
+        val lines = syncedLyrics.arrangedLines().mapNotNull { row ->
+            val line = row.source
+            if (row.text.isBlank() || isInstrumentalLine(row.text)) return@mapNotNull null
+            val words = line.words?.mapNotNull wordLoop@{ word ->
+                val text = line.text.substring(word.charRange)
+                if (text.isBlank() || isInstrumentalLine(text)) return@wordLoop null
+                val start = word.charRange.first
+                val part = start > 0 && !line.text[start - 1].isWhitespace() && !text.first().isWhitespace()
+                WordByWordWord(text.trim(), part, word.begin.toLong(), (word.endInclusive ?: word.begin).toLong())
+            } ?: listOf(WordByWordWord(row.text, false, row.start, line.end.toLong()))
+            if (words.isEmpty()) return@mapNotNull null
+            WordByWordLyricLine(
+                words = words,
+                lineTimestamp = row.start,
+                lineEndtime = line.end.toLong(),
+                background = row.background,
+                voiceTag = row.voice,
+                translation = row.translation,
+                romanization = row.romanization,
+                endIsImplicit = line.endIsImplicit
             )
         }
-        return if (rhythmWordLines.isNotEmpty()) Gson().toJson(rhythmWordLines) else null
+        return lines.takeIf { it.isNotEmpty() }?.let { RhythmLyricsParser.toWordByWordJson(it) }
     }
 }

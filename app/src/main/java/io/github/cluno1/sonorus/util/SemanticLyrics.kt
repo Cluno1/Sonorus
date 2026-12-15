@@ -147,40 +147,17 @@ private sealed class SyntacticLrc {
                     pos += tmwMatch.groupValues[1].length
                     continue
                 }
-                if (out.lastOrNull() is SyncPoint || out.lastOrNull() is LineEndSyncPoint) {
-                    if (pos + 2 < normalizedText.length && normalizedText.regionMatches(pos, "v1:", 0, 3)) {
-                        out.add(SpeakerTag(SpeakerEntity.Voice1))
-                        pos += 3
-                        continue
-                    }
-                    if (pos + 2 < normalizedText.length && normalizedText.regionMatches(pos, "v2:", 0, 3)) {
-                        out.add(SpeakerTag(SpeakerEntity.Voice2))
-                        pos += 3
-                        continue
-                    }
-                    if (pos + 2 < normalizedText.length && normalizedText.regionMatches(pos, "v3:", 0, 3)) {
-                        out.add(SpeakerTag(SpeakerEntity.Group))
-                        pos += 3
-                        continue
-                    }
-                    if (pos + 3 < normalizedText.length && normalizedText.regionMatches(pos, " v1:", 0, 4)) {
-                        out.add(SpeakerTag(SpeakerEntity.Voice1))
-                        pos += 4
-                        continue
-                    }
-                    if (pos + 3 < normalizedText.length && normalizedText.regionMatches(pos, " v2:", 0, 4)) {
-                        out.add(SpeakerTag(SpeakerEntity.Voice2))
-                        pos += 4
-                        continue
-                    }
-                    if (pos + 3 < normalizedText.length && normalizedText.regionMatches(pos, " v3:", 0, 4)) {
-                        out.add(SpeakerTag(SpeakerEntity.Group))
-                        pos += 4
+                val atLineStart = out.lastOrNull() is SyncPoint || out.lastOrNull() is LineEndSyncPoint
+                if (atLineStart || (out.lastOrNull() is WordSyncPoint && out.getOrNull(out.lastIndex - 1) is SyncPoint)) {
+                    val prefix = readVoicePrefix(normalizedText, pos)
+                    if (prefix != null) {
+                        out.add(SpeakerTag(prefix.first))
+                        pos += prefix.second
                         continue
                     }
                 }
                 if (pos + 3 < normalizedText.length && normalizedText.regionMatches(pos, "[bg:", 0, 4)) {
-                    if (out.isNotEmpty() && out.last() !is NewLine)
+                    if (!atLineStart && out.isNotEmpty() && out.last() !is NewLine)
                         out.add(NewLine.SyntheticNewLine())
                     val lastSpeaker = if (out.isNotEmpty()) out.subList(0, out.size - 1)
                         .indexOfLast { it is NewLine }.let { if (it < 0) null else it }?.let {
@@ -192,7 +169,8 @@ private sealed class SyntacticLrc {
                             when {
                                 lastSpeaker?.isGroup == true -> SpeakerEntity.GroupBackground
                                 lastSpeaker?.isVoice2 == true -> SpeakerEntity.Voice2Background
-                                else -> SpeakerEntity.Voice1Background
+                                lastSpeaker == SpeakerEntity.Voice1 -> SpeakerEntity.Voice1Background
+                                else -> SpeakerEntity.VoiceBackground
                             }
                         )
                     )
@@ -535,7 +513,6 @@ fun parseLrc(lyricText: String, trimEnabled: Boolean, multiLineEnabled: Boolean)
     var lastWordSyncPoint: ULong? = null
     var pendingLineEndSyncPoint: ULong? = null
     var speaker: SpeakerEntity? = null
-    var hadVoice2 = false
     var hadLyricSinceWordSync = true
     var hadWordSyncSinceNewLine = false
     var emptyIsEnd = false
@@ -586,9 +563,6 @@ fun parseLrc(lyricText: String, trimEnabled: Boolean, multiLineEnabled: Boolean)
             }
             is SyntacticLrc.SpeakerTag -> {
                 speaker = element.speaker
-                if (element.speaker.isVoice2) {
-                    hadVoice2 = true
-                }
             }
             is SyntacticLrc.WordSyncPoint -> {
                 if (!hadLyricSinceWordSync && lastWordSyncPoint != null)
@@ -720,15 +694,8 @@ fun parseLrc(lyricText: String, trimEnabled: Boolean, multiLineEnabled: Boolean)
     out.sortBy { it.start }
     var previousLyric: SemanticLyrics.LyricLine? = null
     out.forEach { lyric ->
-        if (!hadVoice2) {
-            lyric.speaker = when (lyric.speaker) {
-                SpeakerEntity.Voice1 -> SpeakerEntity.Voice
-                SpeakerEntity.Voice1Background -> SpeakerEntity.VoiceBackground
-                else -> lyric.speaker
-            }
-        }
         val mainEnd = if (lyric.start == previousLyric?.start) out.firstOrNull {
-            it.start == lyric.start && !it.endIsImplicit
+            it.start == lyric.start && it.speaker == lyric.speaker && !it.endIsImplicit
         }?.end else null
         val words = lyric.words
         val wordWithoutEnd = words?.lastOrNull()
@@ -754,7 +721,7 @@ fun parseLrc(lyricText: String, trimEnabled: Boolean, multiLineEnabled: Boolean)
                 lyric.endIsImplicit = wordWithoutEnd == null
             }
         }
-        lyric.isTranslated = lyric.start == previousLyric?.start &&
+        lyric.isTranslated = lyric.speaker == null && lyric.start == previousLyric?.start &&
                 (previousLyric.text.isNotBlank() || lyric.text.isBlank())
         previousLyric = lyric
     }
@@ -1006,7 +973,7 @@ fun UsltFrameDecoder.Result.Sylt.toSyncedLyrics(trimEnabled: Boolean): SemanticL
     var previousTimestamp = ULong.MAX_VALUE
     out.forEach { lyric ->
         val mainEnd = if (lyric.start == previousTimestamp) out.firstOrNull {
-            it.start == lyric.start && !it.endIsImplicit
+            it.start == lyric.start && it.speaker == lyric.speaker && !it.endIsImplicit
         }?.end else null
         val syltWords = lyric.words
         val wordWithoutEnd = syltWords?.lastOrNull()

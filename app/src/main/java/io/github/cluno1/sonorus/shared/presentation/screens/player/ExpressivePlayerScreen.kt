@@ -115,7 +115,8 @@ import io.github.cluno1.sonorus.shared.presentation.components.lyrics.LyricsAttr
 import io.github.cluno1.sonorus.shared.presentation.components.lyrics.WordByWordLyricsView
 import io.github.cluno1.sonorus.shared.presentation.components.lyrics.LyricsLanguageSideButton
 import io.github.cluno1.sonorus.util.LyricsTranslationMode
-import io.github.cluno1.sonorus.util.lyricsHaveTranslation
+import io.github.cluno1.sonorus.util.LyricExtras
+import io.github.cluno1.sonorus.util.lyricsExtras
 import io.github.cluno1.sonorus.shared.presentation.components.player.formatDuration
 import io.github.cluno1.sonorus.features.local.presentation.navigation.Screen
 import io.github.cluno1.sonorus.features.local.presentation.viewmodel.MusicViewModel
@@ -399,8 +400,9 @@ fun ExpressivePlayerScreen(
     // issue 163: 原 / 译 / 原译 and the Catalog lyrics language, shared with full-screen lyrics.
     val lyricsTranslationOnly by appSettings.lyricsTranslationOnly.collectAsState()
     val lyricsTranslationMode = LyricsTranslationMode.fromSettings(showLyricsTranslation, lyricsTranslationOnly)
-    val hasLineTranslation by produceState(initialValue = false, lyrics) {
-        value = withContext(Dispatchers.Default) { lyricsHaveTranslation(lyrics) }
+    val extras by produceState(initialValue = LyricExtras(), lyrics) {
+        value = LyricExtras()
+        value = withContext(Dispatchers.Default) { lyricsExtras(lyrics) }
     }
     val catalogLyricsLanguages = musicViewModel?.catalogLyricsLanguages?.collectAsState()?.value.orEmpty()
     val selectedCatalogLyricsLanguage = musicViewModel?.catalogLyricsLanguage?.collectAsState()?.value
@@ -2542,7 +2544,10 @@ fun ExpressivePlayerScreen(
                             HapticUtils.performHapticFeedback(context, haptic, HapticType.LIGHT)
                             musicViewModel?.selectCatalogLyricsLanguage(language)
                         },
-                        hasTranslation = hasLineTranslation,
+                        hasTranslation = extras.translation,
+                        hasRomanization = extras.romanization,
+                        showRomanization = showLyricsRomanization,
+                        onRomanizationChange = { appSettings.setShowLyricsRomanization(it) },
                         translationMode = lyricsTranslationMode,
                         onTranslationModeSelect = { mode ->
                             HapticUtils.performHapticFeedback(context, haptic, HapticType.LIGHT)
@@ -2738,17 +2743,13 @@ private fun RhythmPlayerLyricsPanel(
 private fun filterPlainLyricsByPreference(rawLyrics: String, showTranslation: Boolean, showRomanization: Boolean): String {
     if (rawLyrics.isBlank() || (showTranslation && showRomanization)) return rawLyrics
     val filteredLines = mutableListOf<String>()
-    var prevNonLatin = false
     rawLyrics.lineSequence().forEach { line ->
         val t = line.trim()
         if (t.isEmpty()) { filteredLines += line; return@forEach }
         val isBracketTrans = t.startsWith("(") && t.endsWith(")") && t.length > 2
         val isBracketRoman = t.startsWith("[") && t.endsWith("]") && t.length > 2
-        val hasLetters = t.any { it.isLetter() }
-        val isLatin = io.github.cluno1.sonorus.util.LyricsParser.isLatinBased(t)
-        if ((!showTranslation && isBracketTrans) || (!showRomanization && (isBracketRoman || (hasLetters && isLatin && prevNonLatin)))) return@forEach
+        if ((!showTranslation && isBracketTrans) || (!showRomanization && isBracketRoman)) return@forEach
         filteredLines += line
-        if (!isBracketTrans && !isBracketRoman) prevNonLatin = io.github.cluno1.sonorus.util.LyricsParser.hasNonLatinScript(t)
     }
     return filteredLines.joinToString("\n")
 }

@@ -82,7 +82,8 @@ import io.github.cluno1.sonorus.util.M3ImageUtils
 import io.github.cluno1.sonorus.util.LrcUtils
 import io.github.cluno1.sonorus.util.SemanticLyrics
 import io.github.cluno1.sonorus.util.LyricsTranslationMode
-import io.github.cluno1.sonorus.util.lyricsHaveTranslation
+import io.github.cluno1.sonorus.util.LyricExtras
+import io.github.cluno1.sonorus.util.lyricsExtras
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.collectAsState
@@ -198,8 +199,9 @@ fun FullScreenLyricsView(
     val translationOnly by appSettings.lyricsTranslationOnly.collectAsState()
     // issue 163: 原 / 译 / 原译, shared with the player page through the same settings.
     val translationMode = LyricsTranslationMode.fromSettings(showTranslation, translationOnly)
-    val hasLineTranslation by produceState(initialValue = false, lyrics) {
-        value = withContext(Dispatchers.Default) { lyricsHaveTranslation(lyrics) }
+    val extras by produceState(initialValue = LyricExtras(), lyrics) {
+        value = LyricExtras()
+        value = withContext(Dispatchers.Default) { lyricsExtras(lyrics) }
     }
 
     // issue 163: the real-time sync adjustment dock is hidden for every song; the offset stays
@@ -587,7 +589,10 @@ fun FullScreenLyricsView(
                                 catalogLanguages = catalogLyricsLanguages,
                                 selectedCatalogLanguage = selectedCatalogLyricsLanguage,
                                 onCatalogLanguageSelect = onCatalogLyricsLanguageSelect,
-                                hasTranslation = hasLineTranslation,
+                                hasTranslation = extras.translation,
+                                hasRomanization = extras.romanization,
+                                showRomanization = showRomanization,
+                                onRomanizationChange = { appSettings.setShowLyricsRomanization(it) },
                                 translationMode = translationMode,
                                 onTranslationModeSelect = {
                                     HapticUtils.performHapticFeedback(context, haptic, HapticType.LIGHT)
@@ -598,12 +603,6 @@ fun FullScreenLyricsView(
                         showSourceImagesToggle = catalogLyricSourceImages.isNotEmpty(),
                         sourceImagesShown = showCatalogSourceImages,
                         onSourceImagesShownChange = { showCatalogSourceImages = it },
-                        showRomanizationToggle = catalogLyricsLanguages.isEmpty(),
-                        showRomanization = showRomanization,
-                        onRomanizationChange = {
-                            HapticUtils.performHapticFeedback(context, haptic, HapticType.LIGHT)
-                            appSettings.setShowLyricsRomanization(it)
-                        },
                         lyricsEditorEnabled = lyricsEditorEnabled,
                         onEditLyrics = {
                             HapticUtils.performHapticFeedback(context, haptic, HapticType.LIGHT)
@@ -929,7 +928,10 @@ fun FullScreenLyricsView(
                                 catalogLanguages = catalogLyricsLanguages,
                                 selectedCatalogLanguage = selectedCatalogLyricsLanguage,
                                 onCatalogLanguageSelect = onCatalogLyricsLanguageSelect,
-                                hasTranslation = hasLineTranslation,
+                                hasTranslation = extras.translation,
+                                hasRomanization = extras.romanization,
+                                showRomanization = showRomanization,
+                                onRomanizationChange = { appSettings.setShowLyricsRomanization(it) },
                                 translationMode = translationMode,
                                 onTranslationModeSelect = {
                                     HapticUtils.performHapticFeedback(context, haptic, HapticType.LIGHT)
@@ -940,12 +942,6 @@ fun FullScreenLyricsView(
                         showSourceImagesToggle = catalogLyricSourceImages.isNotEmpty(),
                         sourceImagesShown = showCatalogSourceImages,
                         onSourceImagesShownChange = { showCatalogSourceImages = it },
-                        showRomanizationToggle = catalogLyricsLanguages.isEmpty(),
-                        showRomanization = showRomanization,
-                        onRomanizationChange = {
-                            HapticUtils.performHapticFeedback(context, haptic, HapticType.LIGHT)
-                            appSettings.setShowLyricsRomanization(it)
-                        },
                         lyricsEditorEnabled = lyricsEditorEnabled,
                         onEditLyrics = {
                             HapticUtils.performHapticFeedback(context, haptic, HapticType.LIGHT)
@@ -1066,9 +1062,6 @@ private fun BoxScope.LyricsFloatingActions(
     showSourceImagesToggle: Boolean,
     sourceImagesShown: Boolean,
     onSourceImagesShownChange: (Boolean) -> Unit,
-    showRomanizationToggle: Boolean,
-    showRomanization: Boolean,
-    onRomanizationChange: (Boolean) -> Unit,
     lyricsEditorEnabled: Boolean,
     onEditLyrics: () -> Unit,
     onLyricsSettings: () -> Unit,
@@ -1098,14 +1091,6 @@ private fun BoxScope.LyricsFloatingActions(
                     icon = MaterialSymbolIcon("playlist_add"),
                     contentDescription = stringResource(R.string.rooms_add_to_room),
                     onClick = addToRoom,
-                )
-            }
-            if (showRomanizationToggle) {
-                RhythmSideToggleButton(
-                    icon = MaterialSymbolIcon("translate"),
-                    contentDescription = stringResource(R.string.fullscreenlyricsview_romanization),
-                    checked = showRomanization,
-                    onCheckedChange = onRomanizationChange,
                 )
             }
             if (lyricsEditorEnabled) {
@@ -1164,10 +1149,13 @@ internal fun LyricsLanguageSideButton(
     hasTranslation: Boolean,
     translationMode: LyricsTranslationMode,
     onTranslationModeSelect: (LyricsTranslationMode) -> Unit,
+    hasRomanization: Boolean = false,
+    showRomanization: Boolean = false,
+    onRomanizationChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
     colors: RhythmSideButtonColors = RhythmSideButtonDefaults.themeGlass(),
 ) {
-    val kind = lyricsLanguageButtonKind(catalogLanguages.size, hasTranslation)
+    val kind = lyricsLanguageButtonKind(catalogLanguages.size, hasTranslation || hasRomanization)
     if (kind == LyricsLanguageButtonKind.NONE) return
     var expanded by remember { mutableStateOf(false) }
     val menuName = stringResource(
@@ -1183,8 +1171,10 @@ internal fun LyricsLanguageSideButton(
         ?: catalogLanguages.firstOrNull()
     val currentLabel = if (kind == LyricsLanguageButtonKind.CATALOG) {
         selectedLanguage?.let(::catalogLyricsLanguageLabel).orEmpty()
-    } else {
+    } else if (hasTranslation) {
         fullLabels.getValue(translationMode)
+    } else {
+        stringResource(R.string.fullscreenlyricsview_romanization)
     }
     Box(modifier = modifier) {
         RhythmSideIconButton(
@@ -1212,13 +1202,26 @@ internal fun LyricsLanguageSideButton(
                     )
                 }
             } else {
-                LyricsTranslationMode.entries.forEach { mode ->
+                if (hasTranslation) {
+                    LyricsTranslationMode.entries.forEach { mode ->
+                        RhythmGlassMenuItem(
+                            label = fullLabels.getValue(mode),
+                            selected = mode == translationMode,
+                            onClick = {
+                                expanded = false
+                                onTranslationModeSelect(mode)
+                            },
+                            colors = colors,
+                        )
+                    }
+                }
+                if (hasRomanization) {
                     RhythmGlassMenuItem(
-                        label = fullLabels.getValue(mode),
-                        selected = mode == translationMode,
+                        label = stringResource(R.string.fullscreenlyricsview_romanization),
+                        selected = showRomanization,
                         onClick = {
                             expanded = false
-                            onTranslationModeSelect(mode)
+                            onRomanizationChange(!showRomanization)
                         },
                         colors = colors,
                     )

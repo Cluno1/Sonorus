@@ -14,19 +14,10 @@ import com.google.gson.reflect.TypeToken
 import org.xmlpull.v1.XmlPullParser
 import java.io.StringReader
 import java.util.Locale
-import kotlin.math.abs
 
 object RhythmLyricsParser {
     private const val TAG = "RhythmLyricsParser"
     
-    // Pattern to detect voice tags in lyrics text (e.g., "v1: text" or "v2: text")
-    private val voiceTagPattern = java.util.regex.Pattern.compile("^(v\\d+):\\s*(.*)$", java.util.regex.Pattern.CASE_INSENSITIVE)
-
-    private enum class SupplementalLineKind {
-        TRANSLATION,
-        ROMANIZATION
-    }
-
     /**
     * Parses Rhythm word-by-word lyrics JSON into structured format
     * @param jsonContent JSON string containing word-by-word lyrics data
@@ -40,6 +31,7 @@ object RhythmLyricsParser {
             val listType = object : TypeToken<List<RhythmLyricsLine>>() {}.type
             val rhythmLyricsLines: List<RhythmLyricsLine> = gson.fromJson(jsonContent, listType)
             
+            val hasOpposite = rhythmLyricsLines.any { it.oppositeTurn == true }
             val parsedLines = rhythmLyricsLines.mapNotNull { line ->
                 var words = line.text?.mapNotNull { word ->
                     val text = word.text.orEmpty().trim()
@@ -63,26 +55,18 @@ object RhythmLyricsParser {
                     words = sortedWords
                 }
                 
-                // Check if first word contains voice tag and extract it
-                var voiceTag: String? = null
-                if (words.isNotEmpty()) {
-                    val firstWordText = words.first().text
-                    val matcher = voiceTagPattern.matcher(firstWordText)
-                    if (matcher.matches()) {
-                        voiceTag = matcher.group(1)?.lowercase()
-                        val cleanedText = matcher.group(2)?.trim() ?: ""
-                        // Replace first word with cleaned text (without voice tag)
-                        if (cleanedText.isNotEmpty()) {
-                            words = listOf(
-                                words.first().copy(text = cleanedText)
-                            ) + words.drop(1)
-                        } else {
-                            // If cleaned text is empty, remove the first word entirely
-                            words = words.drop(1)
-                        }
-                    }
+                val prefix = words.firstOrNull()?.let { readVoicePrefix(it.text) }
+                if (prefix != null) {
+                    val clean = words.first().text.drop(prefix.second)
+                    words = if (clean.isEmpty()) words.drop(1)
+                    else listOf(words.first().copy(text = clean)) + words.drop(1)
                 }
-                
+                val voiceTag = line.voiceTag ?: prefix?.first.voiceTag ?: when {
+                    line.oppositeTurn == true -> "v2"
+                    hasOpposite && line.oppositeTurn == false -> "v1"
+                    else -> null
+                }
+
                 if (words.isNotEmpty()) {
                     val mainText = words.joinToString(separator = "") { word ->
                         if (word.isPart && word.text.isNotEmpty()) word.text else " ${word.text}"
@@ -95,14 +79,11 @@ object RhythmLyricsParser {
                         val trimmedBg = bgText.trim()
                         if (trimmedBg.isEmpty()) return@forEach
                         
-                        val kind = inferSupplementalKind(
-                            mainText = mainText,
-                            candidateText = trimmedBg,
-                            candidateBackground = line.background ?: false
-                        )
-                        
                         val strippedText = stripSupplementalDelimiters(trimmedBg)
-                        if (kind == SupplementalLineKind.ROMANIZATION) {
+                        // Older auto-sync caches put the same lyric in both fields.
+                        if (strippedText == mainText) return@forEach
+                        val reading = trimmedBg.startsWith('[') && trimmedBg.endsWith(']')
+                        if (reading || (strippedText == trimmedBg && looksLikeReading(mainText, strippedText))) {
                             romanization = appendSupplementalUnique(romanization, strippedText).takeIf { it.isNotBlank() }
                         } else {
                             translation = appendSupplementalUnique(translation, strippedText).takeIf { it.isNotBlank() }
@@ -120,7 +101,7 @@ object RhythmLyricsParser {
                         words = words,
                         lineTimestamp = lineStart,
                         lineEndtime = lineEnd,
-                        background = line.background ?: false,
+                        background = line.background == true || prefix?.first?.isBackground == true,
                         voiceTag = voiceTag,
                         translation = translation,
                         romanization = romanization,
@@ -131,180 +112,14 @@ object RhythmLyricsParser {
                 }
             }
 
-            val sortedInitial = parsedLines.sortedWith(
-                compareBy<WordByWordLyricLine> { it.lineTimestamp }
-                    .thenBy { it.lineEndtime }
-                    .thenByDescending { lineQualityScore(it) }
-            )
-
-            mergeSupplementalLines(sortedInitial)
-                .sortedWith(compareBy<WordByWordLyricLine> { it.lineTimestamp }.thenBy { it.lineEndtime })
+            arrangeLyrics(parsedLines.map {
+                VocalRow(it, it.lineTimestamp, it.asDisplayText(), it.voiceTag, it.background,
+                    it.translation, it.romanization)
+            }).map { it.source.copy(translation = it.translation, romanization = it.romanization) }
         } catch (e: Exception) {
             Log.e(TAG, "Error parsing Rhythm word-by-word lyrics", e)
             emptyList()
         }
-    }
-
-    private fun mergeSupplementalLines(lines: List<WordByWordLyricLine>): List<WordByWordLyricLine> {
-        if (lines.size < 2) return lines
-
-        val merged = mutableListOf<WordByWordLyricLine>()
-
-        lines.forEach { candidate ->
-            val previous = merged.lastOrNull()
-            if (previous != null && isSameLyricMoment(previous, candidate)) {
-                if (isLikelyDuplicateMainLine(previous, candidate)) {
-                    merged[merged.lastIndex] = mergeDuplicateMainLines(previous, candidate)
-                    return@forEach
-                }
-
-                val mainLine = choosePreferredMainLine(previous, candidate)
-                val supplementalLine = if (mainLine === previous) candidate else previous
-                val supplementalKind = inferSupplementalKind(
-                    mainText = mainLine.asDisplayText(),
-                    candidateText = supplementalLine.asDisplayText(),
-                    candidateBackground = supplementalLine.background
-                )
-
-                if (supplementalKind != null) {
-                    merged[merged.lastIndex] = mergeMainWithSupplemental(mainLine, supplementalLine, supplementalKind)
-                    return@forEach
-                }
-            }
-
-            merged += candidate
-        }
-
-        return merged
-    }
-
-    private fun isSameLyricMoment(previous: WordByWordLyricLine, candidate: WordByWordLyricLine): Boolean {
-        val startDiff = abs(previous.lineTimestamp - candidate.lineTimestamp)
-        return startDiff <= 60L
-    }
-
-    private fun isLikelyDuplicateMainLine(previous: WordByWordLyricLine, candidate: WordByWordLyricLine): Boolean {
-        val previousCanonical = canonicalText(previous.asDisplayText())
-        val candidateCanonical = canonicalText(candidate.asDisplayText())
-        if (previousCanonical.isEmpty() || candidateCanonical.isEmpty()) return false
-        return previousCanonical == candidateCanonical
-    }
-
-    private fun choosePreferredMainLine(
-        first: WordByWordLyricLine,
-        second: WordByWordLyricLine
-    ): WordByWordLyricLine {
-        val firstHasNonAscii = first.asDisplayText().any { it.code > 127 }
-        val secondHasNonAscii = second.asDisplayText().any { it.code > 127 }
-        if (firstHasNonAscii && !secondHasNonAscii) return first
-        if (!firstHasNonAscii && secondHasNonAscii) return second
-
-        val firstScore = lineQualityScore(first)
-        val secondScore = lineQualityScore(second)
-
-        return when {
-            secondScore > firstScore -> second
-            firstScore > secondScore -> first
-            first.background != second.background -> if (!first.background) first else second
-            lineTimingSpan(second) > lineTimingSpan(first) -> second
-            else -> first
-        }
-    }
-
-    private fun mergeMainWithSupplemental(
-        main: WordByWordLyricLine,
-        supplemental: WordByWordLyricLine,
-        kind: SupplementalLineKind
-    ): WordByWordLyricLine {
-        val mainCanonical = canonicalText(main.asDisplayText())
-        val supplementalText = stripSupplementalDelimiters(supplemental.asDisplayText())
-        val supplementalCanonical = canonicalText(supplementalText)
-
-        var translation = mergeSupplementalField(main.translation, supplemental.translation)
-        var romanization = mergeSupplementalField(main.romanization, supplemental.romanization)
-
-        if (supplementalCanonical.isNotEmpty() && supplementalCanonical != mainCanonical) {
-            when (kind) {
-                SupplementalLineKind.TRANSLATION -> {
-                    translation = appendSupplementalUnique(translation, supplementalText).takeIf { it.isNotBlank() }
-                }
-
-                SupplementalLineKind.ROMANIZATION -> {
-                    romanization = appendSupplementalUnique(romanization, supplementalText).takeIf { it.isNotBlank() }
-                }
-            }
-        }
-
-        if (romanization != null && translation != null && canonicalText(romanization) == canonicalText(translation)) {
-            romanization = null
-        }
-
-        return main.copy(
-            lineTimestamp = minOf(main.lineTimestamp, supplemental.lineTimestamp),
-            lineEndtime = maxLineEnd(main, supplemental),
-            background = main.background && supplemental.background,
-            voiceTag = main.voiceTag ?: supplemental.voiceTag,
-            translation = translation,
-            romanization = romanization
-        )
-    }
-
-    private fun mergeDuplicateMainLines(previous: WordByWordLyricLine, candidate: WordByWordLyricLine): WordByWordLyricLine {
-        val preferred = if (lineQualityScore(candidate) > lineQualityScore(previous)) candidate else previous
-        val secondary = if (preferred === previous) candidate else previous
-
-        var trans = mergeSupplementalField(preferred.translation, secondary.translation)
-        var rom = mergeSupplementalField(preferred.romanization, secondary.romanization)
-        if (rom != null && trans != null && canonicalText(rom) == canonicalText(trans)) {
-            rom = null
-        }
-
-        return preferred.copy(
-            lineTimestamp = minOf(previous.lineTimestamp, candidate.lineTimestamp),
-            lineEndtime = maxLineEnd(previous, candidate),
-            background = preferred.background && secondary.background,
-            voiceTag = preferred.voiceTag ?: secondary.voiceTag,
-            translation = trans,
-            romanization = rom
-        )
-    }
-
-    private fun lineQualityScore(line: WordByWordLyricLine): Int {
-        if (line.words.isEmpty()) return 0
-
-        val nonBlankWords = line.words.count { it.text.isNotBlank() }
-        val distinctWordStarts = line.words.map { it.timestamp }.distinct().size
-        val hasTrueWordTiming = (line.words.size > 1 && distinctWordStarts > 1) ||
-            line.words.any { it.isPart } ||
-            (line.words.any { it.endtime > it.timestamp } && (distinctWordStarts > 1 || line.words.size > 1))
-        val advancingStarts = line.words.zipWithNext().count { (first, second) ->
-            second.timestamp > first.timestamp
-        }
-        val positiveDurations = line.words.count { it.endtime > it.timestamp }
-        val partWords = line.words.count { it.isPart }
-        val hasSupplementalMeta = !line.translation.isNullOrBlank() || !line.romanization.isNullOrBlank()
-
-        return (if (hasTrueWordTiming) 10000 else 0) +
-            (if (!line.background) 20 else 0) +
-            (distinctWordStarts * 32) +
-            (advancingStarts * 24) +
-            (partWords * 16) +
-            (positiveDurations * 8) +
-            (nonBlankWords * 2) +
-            (if (hasSupplementalMeta) 6 else 0)
-    }
-
-    private fun lineTimingSpan(line: WordByWordLyricLine): Long {
-        if (line.words.isEmpty()) return (line.lineEndtime - line.lineTimestamp).coerceAtLeast(0L)
-        val minWordTimestamp = line.words.minOf { it.timestamp }
-        val maxWordEnd = line.words.maxOf { it.endtime }
-        return (maxWordEnd - minWordTimestamp).coerceAtLeast(0L)
-    }
-
-    private fun maxLineEnd(first: WordByWordLyricLine, second: WordByWordLyricLine): Long {
-        val firstWordEnd = first.words.maxOfOrNull { it.endtime } ?: first.lineEndtime
-        val secondWordEnd = second.words.maxOfOrNull { it.endtime } ?: second.lineEndtime
-        return maxOf(first.lineEndtime, second.lineEndtime, firstWordEnd, secondWordEnd)
     }
 
     private fun WordByWordLyricLine.asDisplayText(): String {
@@ -334,48 +149,6 @@ object RhythmLyricsParser {
             val script = Character.UnicodeScript.of(c.code)
             script == Character.UnicodeScript.LATIN
         }
-    }
-
-    private fun inferSupplementalKind(
-        mainText: String,
-        candidateText: String,
-        candidateBackground: Boolean
-    ): SupplementalLineKind? {
-        val trimmed = candidateText.trim()
-        if (trimmed.isEmpty()) return null
-
-        if (trimmed.startsWith("(") && trimmed.endsWith(")") && trimmed.length > 2) {
-            return SupplementalLineKind.TRANSLATION
-        }
-
-        if (trimmed.startsWith("[") && trimmed.endsWith("]") && trimmed.length > 2) {
-            return SupplementalLineKind.ROMANIZATION
-        }
-
-        if (candidateBackground) {
-            return SupplementalLineKind.TRANSLATION
-        }
-
-        if (hasNonLatinScript(mainText) && isLatinBased(trimmed)) {
-            return SupplementalLineKind.ROMANIZATION
-        }
-
-        if (isLatinBased(mainText) && hasNonLatinScript(trimmed)) {
-            return SupplementalLineKind.TRANSLATION
-        }
-
-        val mainHasNonAscii = mainText.any { it.code > 127 }
-        val candidateHasNonAscii = trimmed.any { it.code > 127 }
-
-        if (mainHasNonAscii && !candidateHasNonAscii) {
-            return SupplementalLineKind.ROMANIZATION
-        }
-
-        if (!mainHasNonAscii && candidateHasNonAscii) {
-            return SupplementalLineKind.TRANSLATION
-        }
-
-        return null
     }
 
     private fun stripSupplementalDelimiters(text: String): String {
@@ -416,14 +189,6 @@ object RhythmLyricsParser {
         }
     }
 
-    private fun mergeSupplementalField(primary: String?, secondary: String?): String? {
-        val merged = appendSupplementalUnique(primary, secondary.orEmpty())
-        return merged.takeIf { it.isNotBlank() }
-    }
-    
-    /**
-     * Convert word-by-word lyrics to plain text (for display when word highlighting is not needed)
-     */
     fun toPlainText(wordByWordLines: List<WordByWordLyricLine>): String {
         return wordByWordLines.joinToString("\n") { line ->
             line.words.joinToString("") { word ->
@@ -442,15 +207,16 @@ object RhythmLyricsParser {
     fun toLRCFormat(wordByWordLines: List<WordByWordLyricLine>): String {
         return wordByWordLines.joinToString("\n") { line ->
             val timestamp = formatLRCTimestamp(line.lineTimestamp)
-            val text = line.words.joinToString("") { word ->
-                if (word.isPart && word.text.isNotEmpty()) {
-                    word.text
-                } else {
-                    " ${word.text}"
-                }
-            }.trim()
-            "[$timestamp]$text"
+            formatVocalLine(line, timestamp, line.asDisplayText())
         }
+    }
+
+    private fun formatVocalLine(line: WordByWordLyricLine, timestamp: String, text: String) = buildString {
+        append("[$timestamp]")
+        if (line.background) append("和声：") else line.voiceTag?.let { append("$it:") }
+        append(text)
+        line.romanization?.let { append("\n[$timestamp][$it]") }
+        line.translation?.let { append("\n[$timestamp]($it)") }
     }
 
     /**
@@ -479,19 +245,7 @@ object RhythmLyricsParser {
                 }.trim()
             }
 
-            buildString {
-                append("[$timestamp]$wordsText")
-                if (!line.romanization.isNullOrBlank()) {
-                    if (hasNonLatinScript(wordsText)) {
-                        append("\n[$timestamp]${line.romanization}")
-                    } else {
-                        append("\n[$timestamp][${line.romanization}]")
-                    }
-                }
-                if (!line.translation.isNullOrBlank()) {
-                    append("\n[$timestamp](${line.translation})")
-                }
-            }
+            formatVocalLine(line, timestamp, wordsText)
         }
     }
 
@@ -556,7 +310,10 @@ object RhythmLyricsParser {
      * Parse Enhanced LRC content with word-level timestamps directly into a list of WordByWordLyricLine
      */
     fun parseEnhancedLRCtoWordByWord(lrcContent: String): List<WordByWordLyricLine> {
-        val enhanced = LyricsParser.parseEnhancedLRC(lrcContent)
+        return fromEnhancedLines(LyricsParser.parseEnhancedLRC(lrcContent))
+    }
+
+    fun fromEnhancedLines(enhanced: List<EnhancedLyricLine>): List<WordByWordLyricLine> {
         return enhanced.map { line ->
             WordByWordLyricLine(
                 words = line.words.map {
@@ -569,6 +326,9 @@ object RhythmLyricsParser {
                 },
                 lineTimestamp = line.lineTimestamp,
                 lineEndtime = line.lineEndtime,
+                background = line.background,
+                voiceTag = line.voiceTag,
+                endIsImplicit = line.endIsImplicit,
                 translation = line.translation,
                 romanization = line.romanization
             )
@@ -675,18 +435,14 @@ object RhythmLyricsParser {
                     endtime = word.endtime
                 )
             }
-            val wordsWithVoice = if (line.voiceTag != null && words.isNotEmpty()) {
-                listOf(words.first().copy(text = "${line.voiceTag}: ${words.first().text}")) + words.drop(1)
-            } else {
-                words
-            }
             val backgroundText = buildList {
                 line.translation?.let { add("($it)") }
                 line.romanization?.let { add("[$it]") }
             }.ifEmpty { null }
 
             RhythmLyricsLine(
-                text = wordsWithVoice,
+                text = words,
+                voiceTag = line.voiceTag,
                 background = if (line.background) true else null,
                 backgroundText = backgroundText,
                 oppositeTurn = null,
@@ -798,6 +554,7 @@ object RhythmLyricsParser {
                         background = semanticLine.speaker?.isBackground ?: false,
                         backgroundText = null,
                         oppositeTurn = semanticLine.speaker?.isVoice2,
+                        voiceTag = semanticLine.speaker.voiceTag,
                         timestamp = semanticLine.start.toLong(),
                         endtime = semanticLine.end.toLong(),
                         endIsImplicit = semanticLine.endIsImplicit

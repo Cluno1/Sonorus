@@ -46,7 +46,8 @@ data class RhythmLyricsLine(
     @SerializedName("oppositeTurn") val oppositeTurn: Boolean?,
     @SerializedName("timestamp") val timestamp: Long?, // Line start timestamp in milliseconds
     @SerializedName("endtime") val endtime: Long?, // Line end timestamp in milliseconds
-    @SerializedName("endIsImplicit") val endIsImplicit: Boolean? = null
+    @SerializedName("endIsImplicit") val endIsImplicit: Boolean? = null,
+    @SerializedName("voiceTag") val voiceTag: String? = null
 )
 
 /**

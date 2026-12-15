@@ -61,19 +61,6 @@ private fun WordByWordLyricLine.effectiveLineEndtime(): Long {
     return maxOf(lineEndtime, maxWordEnd, lineTimestamp)
 }
 
-private fun WordByWordLyricLine.timingRichnessScore(): Int {
-    if (words.isEmpty()) return 0
-
-    val distinctWordStarts = words.map { it.timestamp }.distinct().size
-    val advancingStarts = words.zipWithNext().count { (first, second) ->
-        second.timestamp > first.timestamp
-    }
-    val partWords = words.count { it.isPart }
-    val positiveDurations = words.count { it.endtime > it.timestamp }
-
-    return (distinctWordStarts * 32) + (advancingStarts * 24) + (partWords * 16) + (positiveDurations * 8)
-}
-
 private suspend fun LazyListState.animateToLyricItemWithCatchUp(
     targetIndex: Int,
     scrollOffset: Int,
@@ -149,6 +136,7 @@ fun WordByWordLyricsView(
     val adjustedPlaybackTime = currentPlaybackTime + syncOffset
     
     val appSettings = remember(context) { AppSettings.getInstance(context) }
+    val lyricAlignment by appSettings.playerLyricsAlignment.collectAsState()
     val lyricBoldVal by appSettings.lyricBold.collectAsState()
     val lyricNoAnimationVal by appSettings.lyricNoAnimation.collectAsState()
     val tapLyricsToSeek by appSettings.tapLyricsToSeek.collectAsState()
@@ -157,8 +145,12 @@ fun WordByWordLyricsView(
         RhythmLyricsParser.parseWordByWordLyrics(wordByWordLyrics)
     }
 
-    val visibleLyricsLines = remember(parsedLyrics) {
-        parsedLyrics
+    val visibleLyricsLines = parsedLyrics
+    val timeline = remember(parsedLyrics) {
+        VocalTimeline(parsedLyrics.map { line ->
+            val end = line.effectiveLineEndtime().takeIf { !line.endIsImplicit && it > line.lineTimestamp }
+            VocalPart(line.lineTimestamp, end, line.voiceTag, line.background)
+        })
     }
 
     // Create items list with gaps for instrumental sections
@@ -182,9 +174,10 @@ fun WordByWordLyricsView(
             items.add(LyricsItem.LyricLine(line, origIdx))
             
             // Check for gap to next line
-            if (idx < vocalLines.size - 1) {
+            if (idx < vocalLines.size - 1 && !timeline.sameGroup(origIdx, vocalLines[idx + 1].first)) {
                 val nextLine = vocalLines[idx + 1].second
-                val gapDuration = nextLine.lineTimestamp - line.effectiveLineEndtime()
+                val gapStart = maxOf(line.effectiveLineEndtime(), timeline.groupEnd(origIdx) ?: 0L)
+                val gapDuration = nextLine.lineTimestamp - gapStart
                 val isExplicit = !line.endIsImplicit
                 val shouldAddGap = if (isExplicit) {
                     gapDuration >= 4500L
@@ -193,7 +186,7 @@ fun WordByWordLyricsView(
                     intervalToNext >= longGapThreshold && gapDuration >= 3500L
                 }
                 if (shouldAddGap) {
-                    items.add(LyricsItem.Gap(gapDuration, line.effectiveLineEndtime()))
+                    items.add(LyricsItem.Gap(gapDuration, gapStart))
                 }
             }
         }
@@ -212,39 +205,7 @@ fun WordByWordLyricsView(
     }
 
     // Find current line index (among lyric lines only) - using adjustedPlaybackTime for sync offset
-    val currentLineIndex by remember(adjustedPlaybackTime, visibleLyricsLines) {
-        derivedStateOf {
-            val lastIndexAtPlayback = visibleLyricsLines.indexOfLast { line ->
-                adjustedPlaybackTime >= line.lineTimestamp
-            }
-
-            if (lastIndexAtPlayback < 0) {
-                -1
-            } else {
-                val activeTimestamp = visibleLyricsLines[lastIndexAtPlayback].lineTimestamp
-                var firstIndexAtTimestamp = lastIndexAtPlayback
-                while (firstIndexAtTimestamp > 0 && visibleLyricsLines[firstIndexAtTimestamp - 1].lineTimestamp == activeTimestamp) {
-                    firstIndexAtTimestamp--
-                }
-
-                var bestIndex = firstIndexAtTimestamp
-                var bestScore = visibleLyricsLines[firstIndexAtTimestamp].timingRichnessScore()
-
-                for (index in (firstIndexAtTimestamp + 1)..lastIndexAtPlayback) {
-                    val candidate = visibleLyricsLines[index]
-                    if (candidate.lineTimestamp != activeTimestamp) continue
-
-                    val candidateScore = candidate.timingRichnessScore()
-                    if (candidateScore > bestScore) {
-                        bestScore = candidateScore
-                        bestIndex = index
-                    }
-                }
-
-                bestIndex
-            }
-        }
-    }
+    val currentLineIndex = timeline.current(adjustedPlaybackTime)
 
     // Track previous line for smooth transitions
     val previousLineIndex = remember { mutableIntStateOf(-1) }
@@ -364,7 +325,7 @@ fun WordByWordLyricsView(
                     is LyricsItem.LyricLine -> {
                         val line = item.line
                         val index = item.index
-                        val isCurrentLine = !isInGap && currentLineIndex == index
+                        val isCurrentLine = !isInGap && timeline.active(index, currentLineIndex, adjustedPlaybackTime)
                         val isUpcomingLine = index > currentLineIndex
                         val linesAhead = index - currentLineIndex
                         
@@ -396,8 +357,8 @@ fun WordByWordLyricsView(
                             distanceFromCurrent = distanceFromCurrent,
                             activeWordIndex = activeWordIndex,
                             adjustedPlaybackTime = adjustedPlaybackTime,
-                            textSizeMultiplier = textSizeMultiplier,
-                            textAlignment = textAlignment,
+                            textSizeMultiplier = textSizeMultiplier * (if (item.line.background) 0.84f else 1f),
+                            textAlignment = timeline.alignment(item.index, lyricAlignment == "AUTO", textAlignment),
                             showTranslation = showTranslation,
                             translationOnly = translationOnly,
                             showRomanization = showRomanization,
@@ -559,8 +520,8 @@ private fun WordByWordLyricLineItem(
             val isWordActive = isCurrentLine && wordIndex == activeWordIndex
             
             val baseColor = when (line.voiceTag) {
-                "v2" -> activeColor ?: MaterialTheme.colorScheme.secondary
-                "v3" -> activeColor ?: MaterialTheme.colorScheme.tertiary
+                "v2" -> MaterialTheme.colorScheme.secondary
+                "v3" -> MaterialTheme.colorScheme.tertiary
                 else -> activeColor ?: MaterialTheme.colorScheme.primary
             }
 
@@ -631,7 +592,7 @@ private fun WordByWordLyricLineItem(
                 onSeek?.invoke(line.lineTimestamp)
                 onTapLyricsView?.invoke()
             }
-            .padding(vertical = 12.dp, horizontal = 16.dp)
+            .padding(vertical = if (line.background) 3.dp else 12.dp, horizontal = 16.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -644,8 +605,6 @@ private fun WordByWordLyricLineItem(
             else -> Alignment.CenterHorizontally
         }
     ) {
-        // issue 163: 原 / 译 / 原译. "译" replaces the word-timed line with its translation (no
-        // per-word sweep exists for it); in both mode the translation keeps the main line's size.
         val translationMode = LyricsTranslationMode.fromSettings(showTranslation, translationOnly)
         val (_, secondaryText) = lyricLineTexts(
             original = "",
@@ -659,7 +618,11 @@ private fun WordByWordLyricLineItem(
             lineHeight = MaterialTheme.typography.headlineSmall.lineHeight * 1.4f * textSizeMultiplier
         )
         val plainLineColor = if (isCurrentLine) {
-            activeColor ?: MaterialTheme.colorScheme.primary
+            when (line.voiceTag) {
+                "v2" -> MaterialTheme.colorScheme.secondary
+                "v3" -> MaterialTheme.colorScheme.tertiary
+                else -> activeColor ?: MaterialTheme.colorScheme.primary
+            }
         } else {
             textColor ?: MaterialTheme.colorScheme.onSurface
         }
@@ -690,7 +653,7 @@ private fun WordByWordLyricLineItem(
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = secondaryText,
-                style = mainLineStyle.copy(fontWeight = plainLineWeight),
+                style = mainLineStyle.translationStyle().copy(fontWeight = plainLineWeight),
                 color = plainLineColor.copy(alpha = 0.78f),
                 textAlign = textAlignment,
                 modifier = Modifier
