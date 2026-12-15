@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.cluno1.sonorus.R
+import io.github.cluno1.sonorus.core.ProductCapabilities
 import io.github.cluno1.sonorus.features.catalog.di.CatalogModule
 import io.github.cluno1.sonorus.features.catalog.data.local.CatalogQueueStore
 import io.github.cluno1.sonorus.features.catalog.domain.CatalogPlaybackItem
@@ -489,18 +490,29 @@ class CatalogViewModel(application: Application) : AndroidViewModel(application)
         return repository.downloadAsset(asset.assetId, asset.sha256, asset.byteSize)
     }
 
-    suspend fun restoreQueue(deviceSongs: List<Song> = emptyList()): Result<RestoredUnifiedQueue?> {
+    fun restoreQueue(
+        deviceSongs: List<Song>,
+        libraryReady: Boolean,
+        recentSongs: Map<String, Song>,
+    ): Result<RestoredUnifiedQueue?> {
         val record = queueStore.load() ?: return Result.success(null)
-        if (!repository.connection().configured) return Result.success(null)
+        val connection = repository.connection()
+        if (!connection.configured && record.entries.any { it.nowPlaying != null }) return Result.success(null)
         return runCatching {
-            val deviceSongsById = deviceSongs.associateBy(Song::id)
-            if (deviceSongsById.isEmpty() && record.entries.any { it.isDevice() }) {
+            val needsDevice = record.entries.any { it.isDevice() }
+            val deviceSongsById = if (needsDevice) deviceSongs.associateBy(Song::id) else emptyMap()
+            if (needsDevice && (!libraryReady || deviceSongsById.isEmpty())) {
                 // Most commonly the runtime audio permission has not been granted yet. Keep the
                 // complete record intact and retry after MediaStore initialization.
                 return@runCatching null
             }
             val restored = record.entries.mapIndexedNotNull { sourceIndex, saved ->
-                if (saved.isDevice()) {
+                val onlineId = saved.onlineId()
+                if (onlineId != null) {
+                    saved.onlineSong(ProductCapabilities.lanSubsonicOnly, recentSongs[onlineId])?.let {
+                        RestoredQueueItem(sourceIndex, it, null)
+                    }
+                } else if (saved.isDevice()) {
                     saved.deviceSongId?.let(deviceSongsById::get)?.let {
                         RestoredQueueItem(sourceIndex, it, null)
                     }
@@ -519,7 +531,7 @@ class CatalogViewModel(application: Application) : AndroidViewModel(application)
                         albumId = saved.albumId,
                         artworkUrl = CatalogPlaybackPolicy.resolveAutomaticArtworkUrl(
                             saved.artworkUrl,
-                            repository.connection().serverUrl,
+                            connection.serverUrl,
                         ),
                     )
                     val entry = RhythmQueueEntry(
@@ -548,7 +560,7 @@ class CatalogViewModel(application: Application) : AndroidViewModel(application)
                 songs = restored.map { it.song },
                 catalogEntries = restored.mapNotNull { it.catalogEntry },
                 currentIndex = currentIndex,
-                positionMs = record.positionMs,
+                positionMs = if (restored[currentIndex].sourceIndex == record.currentIndex) record.positionMs else 0L,
             )
         }
     }

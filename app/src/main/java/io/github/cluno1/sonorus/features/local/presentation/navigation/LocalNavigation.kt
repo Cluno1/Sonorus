@@ -1201,10 +1201,19 @@ private fun LocalNavigationContent(
             navController.navigate(Screen.Player.route) { launchSingleTop = true }
         }
     }
-    LaunchedEffect(catalogState.configured, localLibraryInitialized, songs) {
-        if (catalogState.configured && localLibraryInitialized && viewModel.currentSong.value == null) {
-            kotlinx.coroutines.delay(750)
-            catalogViewModel.restoreQueue(songs).getOrNull()?.let { restored ->
+    // A fixed startup delay can expire before MediaController connects on a cold launch.
+    val playerConnected by viewModel.serviceConnected.collectAsState()
+    LaunchedEffect(playerConnected, catalogState.configured, localLibraryInitialized, songs) {
+        if (!playerConnected || !appSettings.queuePersistenceEnabled.value ||
+            appSettings.savedQueue.value.isNotEmpty()
+        ) return@LaunchedEffect
+        if (viewModel.currentSong.value != null &&
+            (viewModel.catalogQueue.value.isNotEmpty() ||
+                viewModel.currentQueue.value.songs.none { it.isCatalogLibrarySong() })
+        ) return@LaunchedEffect
+        catalogViewModel.restoreQueue(songs, localLibraryInitialized, appSettings.recentlyPlayedSongCache.value)
+            .onFailure { Log.w("LocalNavigation", "Cannot restore saved playback queue", it) }
+            .getOrNull()?.let { restored ->
                 viewModel.restoreUnifiedQueue(
                     restored.songs,
                     restored.catalogEntries,
@@ -1212,7 +1221,6 @@ private fun LocalNavigationContent(
                     restored.positionMs,
                 )
             }
-        }
     }
 
     val appMode by appSettings.appMode.collectAsState()

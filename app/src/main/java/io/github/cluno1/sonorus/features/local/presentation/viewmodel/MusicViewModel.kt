@@ -75,6 +75,7 @@ import io.github.cluno1.sonorus.features.catalog.domain.lyricsVariants
 import io.github.cluno1.sonorus.features.catalog.domain.selectCatalogLyricsVariant
 import io.github.cluno1.sonorus.features.catalog.domain.toStableCatalogSongId
 import io.github.cluno1.sonorus.features.catalog.data.local.CatalogQueueStore
+import io.github.cluno1.sonorus.features.catalog.data.local.CatalogQueueRecordEntry
 import io.github.cluno1.sonorus.features.catalog.data.local.CatalogLyricsDraftStore
 import io.github.cluno1.sonorus.features.catalog.di.CatalogModule
 import io.github.cluno1.sonorus.features.catalog.domain.CatalogLyricLanguageFormat
@@ -417,6 +418,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var lastBroadcastLyricLine: String? = null
     private var lastAppliedBluetoothLyricSongId: String? = null
     private var lastAppliedBluetoothLyricLine: String? = null
+    private val queueStore = CatalogQueueStore(application)
     private var pendingQueueRestore: Pair<List<String>, Int>? = null
     @Volatile
     private var isRestoringQueue: Boolean = false
@@ -1741,6 +1743,19 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
     
+    // Before issue 191 online songs were saved as bare IDs, which are absent from Room.
+    private suspend fun loadQueueSongs(ids: List<String>): List<Song> {
+        val deviceIds = ids.filter { LanSubsonicPlaybackPolicy.trackIdFromMediaId(it) == null }
+        if (deviceIds.size == ids.size) return repository.getSongsByIds(ids)
+        val device = repository.getSongsByIds(deviceIds).associateBy(Song::id)
+        val recent = appSettings.recentlyPlayedSongCache.value
+        return ids.mapNotNull { id ->
+            device[id] ?: CatalogQueueRecordEntry(
+                source = CatalogQueueRecordEntry.SOURCE_DEVICE, deviceSongId = id,
+            ).onlineSong(ProductCapabilities.lanSubsonicOnly, recent[id])
+        }
+    }
+
     private fun initializeQueueState() {
         try {
             if (_currentQueue.value.songs.isEmpty()) {
@@ -1749,7 +1764,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 if (savedIds.isNotEmpty() && savedIndex >= 0 && appSettings.queuePersistenceEnabled.value) {
                     viewModelScope.launch {
                         try {
-                            val restoredSongs = repository.getSongsByIds(savedIds)
+                            val restoredSongs = loadQueueSongs(savedIds)
                             if (restoredSongs.isNotEmpty() && _currentQueue.value.songs.isEmpty()) {
                                 val validIndex = savedIndex.coerceIn(0, restoredSongs.size - 1)
                                 _currentQueue.value = Queue(restoredSongs, validIndex)
@@ -1779,13 +1794,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 // Fetch saved queue songs directly by IDs without waiting for full library scan
-                var restoredSongs = repository.getSongsByIds(songIds)
+                var restoredSongs = loadQueueSongs(songIds)
                 if (restoredSongs.isEmpty() && !_isInitialized.value) {
                     _isInitialized.first { it }
                     val allSongs = _songs.value
                     val songsById = allSongs.associateBy { it.id }
                     restoredSongs = songIds.mapNotNull { songId -> songsById[songId] }
                 }
+                if (!appSettings.queuePersistenceEnabled.value || (mediaController?.mediaItemCount ?: 0) > 0) return@launch
                 val songsById = (_songs.value + restoredSongs).associateBy { it.id }
                 
                 // Remove songs that no longer exist from the queue
@@ -1797,7 +1813,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 // Rehydrate original queue in queueStateHolder if saved and not already set
                 val savedOriginalIds = appSettings.savedOriginalQueue.value
                 if (savedOriginalIds.isNotEmpty() && !queueStateHolder.hasOriginalQueue()) {
-                    val restoredOriginalSongs = repository.getSongsByIds(savedOriginalIds).ifEmpty {
+                    val restoredOriginalSongs = loadQueueSongs(savedOriginalIds).ifEmpty {
                         savedOriginalIds.mapNotNull { origId -> songsById[origId] }
                     }
                     if (restoredOriginalSongs.isNotEmpty()) {
@@ -1820,6 +1836,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     // Restore the queue to MediaController
                     withContext(Dispatchers.Main) {
                         mediaController?.let { controller ->
+                            if (controller.mediaItemCount > 0 || !appSettings.queuePersistenceEnabled.value) return@let
                             pendingQueueRestore = null
                             isRestoringQueue = true
                             try {
@@ -1837,6 +1854,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                                 }
 
                                 val mediaItems = restoredSongs.map { song -> song.toMediaItem() }
+                                controller.playWhenReady = false
                                 controller.setMediaItems(mediaItems, validIndex, savedPosition)
                                 controller.prepare()
                                 
@@ -1920,53 +1938,35 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * Save the current queue to persistence
      */
-    private fun saveQueueToPersistence() {
+    private fun saveQueueToPersistence(positionMs: Long? = null) {
+        if (!appSettings.queuePersistenceEnabled.value || isRestoringQueue) return
+        val queue = _currentQueue.value
+        val songs = queue.songs
+        if (songs.isEmpty()) {
+            appSettings.clearSavedQueue()
+            queueStore.clear()
+            return
+        }
+        val index = queue.currentIndex.coerceIn(songs.indices)
+        val position = (positionMs ?: mediaController?.currentPosition ?: 0L).coerceAtLeast(0L)
         try {
-            if (_catalogQueue.value.isNotEmpty()) {
-                val controller = mediaController
-                val catalogEntriesByMediaId = _catalogQueue.value.associateBy {
-                    it.playback.toMediaItem().mediaId
-                }
-                io.github.cluno1.sonorus.features.catalog.data.local.CatalogQueueStore(getApplication())
-                    .saveUnified(
-                        _currentQueue.value.songs,
-                        catalogEntriesByMediaId,
-                        controller?.currentMediaItemIndex?.takeIf { it >= 0 }
-                            ?: _currentQueue.value.currentIndex.coerceAtLeast(0),
-                        controller?.currentPosition ?: 0L,
-                    )
-                appSettings.clearSavedQueue()
-                return
-            }
-            // Check if queue persistence is enabled or if queue is actively being restored
-            if (!appSettings.queuePersistenceEnabled.value || isRestoringQueue) {
-                return
-            }
-            
-            val currentQueue = _currentQueue.value
-            if (currentQueue.songs.isNotEmpty()) {
-                val controller = mediaController
-                val songIds = currentQueue.songs.map { it.id }
-                val savedIndex = currentQueue.currentIndex
-
-                appSettings.setSavedQueue(songIds)
-                appSettings.setSavedQueueIndex(savedIndex)
-                
-                // Save current playback position
-                val currentPosition = controller?.currentPosition ?: 0L
-                appSettings.setSavedPlaybackPosition(currentPosition)
-                
-                Log.d(TAG, "Saved queue: ${songIds.size} songs, index: $savedIndex, position: ${currentPosition}ms")
+            if (songs.any { it.isCatalogLibrarySong() || LanSubsonicPlaybackPolicy.trackIdFromMediaId(it.id) != null }) {
+                val catalog = _catalogQueue.value.associateBy { it.playback.toMediaItem().mediaId.toStableCatalogSongId() }
+                // While reconnecting, Media3 may have supplied only the display metadata so far.
+                if (songs.any { it.isCatalogLibrarySong() && it.id.toStableCatalogSongId() !in catalog }) return
+                queueStore.saveUnified(songs, catalog, index, position)
+                if (appSettings.savedQueue.value.isNotEmpty()) appSettings.clearSavedQueue()
             } else {
-                // Clear saved queue if current queue is empty
-                appSettings.clearSavedQueue()
-                Log.d(TAG, "Cleared saved queue (current queue is empty)")
+                queueStore.clear()
+                appSettings.setSavedQueue(songs.map { it.id })
+                appSettings.setSavedQueueIndex(index)
+                appSettings.setSavedPlaybackPosition(position)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error saving queue to persistence", e)
         }
     }
-    
+
     /**
      * Start background tasks with appropriate delays to allow UI to settle first.
      * This is called AFTER _isInitialized is set to true, so UI is already responsive.
@@ -4126,7 +4126,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
 
-                        // Check if we have a current song after initializing controller
+                        // A surviving playback service owns the entire timeline, including online songs.
+                        if ((mediaController?.mediaItemCount ?: 0) > 0) syncQueueWithMediaController()
                         updateCurrentSong()
 
                         // Restore queue if persistence is enabled and queue exists
@@ -4911,7 +4912,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     
                     if (songIndexInQueue != -1) {
                         // Song is in queue - update position if different
-                        if (songIndexInQueue != currentQueue.currentIndex) {
+                        if (currentQueue.songs.getOrNull(currentQueue.currentIndex)?.id != song.id) {
                             _currentQueue.value = currentQueue.copy(currentIndex = songIndexInQueue)
                             Log.d(TAG, "Updated queue position to $songIndexInQueue on song restore")
                         }
@@ -6014,7 +6015,22 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         startIndex: Int,
         positionMs: Long,
     ) {
-        if (_currentSong.value != null || songs.isEmpty()) return
+        if (songs.isEmpty()) return
+        val current = _currentSong.value
+        if (current != null) {
+            // A running service supplies the timeline, but its MediaItems lack Catalog identities.
+            if (_catalogQueue.value.isEmpty() && catalogEntries.isNotEmpty() &&
+                _currentQueue.value.songs.map { it.id.toStableCatalogSongId() } ==
+                songs.map { it.id.toStableCatalogSongId() }
+            ) {
+                _catalogQueue.value = catalogEntries
+                _catalogNowPlaying.value = catalogEntries.firstOrNull {
+                    it.playback.toMediaItem().mediaId == current.id.toStableCatalogSongId()
+                }?.nowPlaying
+                applyCatalogLyrics(_catalogNowPlaying.value)
+            }
+            return
+        }
         applyUnifiedQueue(songs, catalogEntries, startIndex, positionMs, startPlayback = false)
     }
 
@@ -6044,12 +6060,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             _currentQueue.value = Queue(queueSongs, currentIndex)
             val catalogEntries = (_catalogQueue.value + entry).distinctBy { it.playback.toMediaItem().mediaId }
             _catalogQueue.value = catalogEntries
-            CatalogQueueStore(getApplication()).saveUnified(
-                songs = queueSongs,
-                catalogEntriesByMediaId = catalogEntries.associateBy { it.playback.toMediaItem().mediaId },
-                currentIndex = currentIndex,
-                positionMs = controller.currentPosition,
-            )
+            saveQueueToPersistence()
         }
     }
 
@@ -6102,16 +6113,25 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch(Dispatchers.Main) {
             mediaController?.let { controller ->
-                controller.stop()
-                controller.clearMediaItems()
+                // A new selection or a still-playing service takes priority over a cold restore.
+                if (!startPlayback) {
+                    if (!appSettings.queuePersistenceEnabled.value || _currentSong.value != null ||
+                        controller.mediaItemCount > 0
+                    ) return@let
+                    controller.playWhenReady = false
+                }
                 controller.shuffleModeEnabled = false
-                controller.addMediaItems(mediaItems)
                 playbackControlStateMachine.beginLoading(
                     mediaId = mediaItems[validIndex].mediaId,
                     playWhenReady = startPlayback,
                 )
-                controller.prepare()
-                controller.seekTo(validIndex, positionMs.coerceAtLeast(0L))
+                isRestoringQueue = !startPlayback
+                try {
+                    controller.setMediaItems(mediaItems, validIndex, positionMs.coerceAtLeast(0L))
+                    controller.prepare()
+                } finally {
+                    isRestoringQueue = false
+                }
                 if (!canStartPlayback("playUnifiedQueue.prepare")) return@let
                 if (startPlayback) controller.play()
                 _catalogQueue.value = catalogEntries
@@ -6124,8 +6144,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     songs[validIndex].id.toStableCatalogSongId()
                 )
                 _isPlaying.value = startPlayback
-                io.github.cluno1.sonorus.features.catalog.data.local.CatalogQueueStore(getApplication())
-                    .saveUnified(songs, catalogByMediaId, validIndex, positionMs)
+                if (startPlayback) {
+                    saveQueueToPersistence(positionMs)
+                } else {
+                    _duration.value = songs[validIndex].duration
+                    _progress.value = if (_duration.value > 0L) {
+                        (positionMs.toFloat() / _duration.value).coerceIn(0f, 1f)
+                    } else 0f
+                    if (activeCatalog == null) fetchLyricsForCurrentSong(forceRefresh = true)
+                }
                 activeCatalog?.takeIf { startPlayback }?.let {
                     enqueueCatalogAutoCache(it.nowPlaying)
                 }
@@ -6203,9 +6230,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     displaySongs[validIndex].id.toStableCatalogSongId()
                 )
                 _isPlaying.value = startPlayback
-                io.github.cluno1.sonorus.features.catalog.data.local.CatalogQueueStore(getApplication())
-                    .save(entries, validIndex, positionMs)
                 if (startPlayback) {
+                    saveQueueToPersistence(positionMs)
                     enqueueCatalogAutoCache(entries[validIndex].nowPlaying)
                 }
                 if (startPlayback) startProgressUpdates()
@@ -6223,7 +6249,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         _catalogQueue.value = emptyList()
         _catalogNowPlaying.value = null
         applyCatalogLyrics(null)
-        io.github.cluno1.sonorus.features.catalog.data.local.CatalogQueueStore(getApplication()).clear()
 
         if (!canStartPlayback("playQueue")) {
             return
@@ -6322,9 +6347,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                             queueStateHolder.clearOriginalQueue()
                         }
                         
-                        // Save queue to persistence
-                        saveQueueToPersistence()
-                        
+                        saveQueueToPersistence(positionMs = 0L)
+
                         // Start playback from the specified index
                         controller.seekToDefaultPosition(finalStartIndex)
                         if (!canStartPlayback("playQueue.prepare")) return@withContext
@@ -7107,6 +7131,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         progressUpdateJob?.cancel()
         // Clear the persisted queue so it won't be restored on screen navigation or app restart
         appSettings.clearSavedQueue()
+        queueStore.clear()
+        _catalogQueue.value = emptyList()
+        _catalogNowPlaying.value = null
         // Stop the player and clear media items AFTER clearing state
         mediaController?.let { controller ->
             controller.stop()
@@ -11079,8 +11106,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val currentMediaId = controller.currentMediaItem?.mediaId ?: _currentSong.value?.id
-                val rawCurrentMediaIndex = currentMediaId
-                    ?.let { id -> mediaItemSongs.indexOfFirst { it.id == id }.takeIf { it >= 0 } }
+                val rawCurrentMediaIndex = controller.currentMediaItemIndex
+                    .takeIf { !controller.shuffleModeEnabled && mediaItemSongs.getOrNull(it)?.id == currentMediaId }
+                    ?: currentMediaId?.let { id -> mediaItemSongs.indexOfFirst { it.id == id }.takeIf { it >= 0 } }
                     ?: controller.currentMediaItemIndex.takeIf { it >= 0 }
                     ?: _currentQueue.value.currentIndex.takeIf { it in mediaItemSongs.indices }
                     ?: 0
@@ -11842,8 +11870,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             Log.w(TAG, "Failed to unregister favorite change receiver", e)
         }
         
-        // Save current queue state before cleanup
-        saveQueueToPersistence()
+        // Service shutdown may already have cleared its timeline. Keep the last valid snapshot.
+        if (_currentQueue.value.songs.isNotEmpty() && (mediaController?.mediaItemCount ?: 0) > 0) {
+            saveQueueToPersistence()
+        }
         
         // Finalize any ongoing playback tracking before cleanup
         finalizePlaybackTracking()

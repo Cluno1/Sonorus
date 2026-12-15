@@ -3324,6 +3324,7 @@ private val _autoCheckForUpdates = MutableStateFlow(ProductCapabilities.inAppUpd
         // Clear saved queue if persistence is disabled
         if (!enabled) {
             clearSavedQueue()
+            io.github.cluno1.sonorus.features.catalog.data.local.CatalogQueueStore(context).clear()
         }
     }
     
