@@ -39,6 +39,7 @@ internal data class VocalRow<T>(
 
 private fun String.hasHan() = any { it in '\u3400'..'\u9fff' }
 private fun String.hasKana() = any { it in '\u3040'..'\u30ff' }
+private fun String.hasHangul() = any { it in '\uac00'..'\ud7af' || it in '\u1100'..'\u11ff' || it in '\u3130'..'\u318f' }
 private val syllable = Regex("""[a-zāēīōū]+""", RegexOption.IGNORE_CASE)
 
 internal fun looksLikeReading(original: String, candidate: String): Boolean {
@@ -56,32 +57,32 @@ private val credit = Regex(
     RegexOption.IGNORE_CASE
 )
 
-private enum class Script { LATIN, HAN, OTHER }
+private enum class Script { FOREIGN, HAN, OTHER }
 
 private fun <T> VocalRow<T>.script(): Script = when {
     !unmarked || text.isBlank() || text.startsWith('(') || text.startsWith('[') ||
-        text.hasKana() || credit.containsMatchIn(text) ||
-        (start == 0L && " - " in text) -> Script.OTHER
+        credit.containsMatchIn(text) || (start == 0L && " - " in text) -> Script.OTHER
+    text.hasKana() || text.hasHangul() -> Script.FOREIGN
     text.hasHan() -> Script.HAN
-    LyricsParser.isLatinBased(text) -> Script.LATIN
+    LyricsParser.isLatinBased(text) || text.any { it.isLetter() } -> Script.FOREIGN
     else -> Script.OTHER
 }
 
-// Match adjacent source rows before grouping by time. A standalone English ad-lib
+// Match adjacent source rows before grouping by time. A standalone foreign ad-lib
 // stays on its own. Require repeated next-start evidence inside each plain section.
 private fun <T> pairShiftedLyrics(rows: List<VocalRow<T>>): List<VocalRow<T>> {
     val scripts = rows.map { it.script() }
     val output = ArrayList<VocalRow<T>>(rows.size)
     var i = 0
     while (i < rows.size) {
-        if (scripts[i] != Script.LATIN) {
+        if (scripts[i] != Script.FOREIGN) {
             output += rows[i++]
             continue
         }
         val start = i
         var pairs = 0
         var delayed = 0
-        while (i < rows.size && scripts[i] == Script.LATIN) {
+        while (i < rows.size && scripts[i] == Script.FOREIGN) {
             if (scripts.getOrNull(i + 1) != Script.HAN) {
                 i++
                 continue
@@ -91,7 +92,7 @@ private fun <T> pairShiftedLyrics(rows: List<VocalRow<T>>): List<VocalRow<T>> {
             val next = rows.getOrNull(i + 2)
             if (translation.start < original.start ||
                 (translation.start > original.start && next != null &&
-                    scripts[i + 2] == Script.LATIN && translation.start != next.start)
+                    scripts[i + 2] == Script.FOREIGN && translation.start != next.start)
             ) {
                 i++
                 break
@@ -104,7 +105,7 @@ private fun <T> pairShiftedLyrics(rows: List<VocalRow<T>>): List<VocalRow<T>> {
         // first Chinese row is skipped. Protect both boundaries.
         val reversed = (start > 0 && scripts[start - 1] == Script.HAN &&
             rows[start - 1].start == rows[start].start) ||
-            (i > start + 1 && scripts[i - 1] == Script.LATIN &&
+            (i > start + 1 && scripts[i - 1] == Script.FOREIGN &&
                 scripts[i - 2] == Script.HAN && rows[i - 2].start == rows[i - 1].start)
         if (reversed || pairs < 4 || delayed < 3 || delayed * 2 < pairs) {
             output.addAll(rows.subList(start, i))
@@ -147,7 +148,8 @@ internal fun <T> arrangeLyrics(input: List<VocalRow<T>>): List<VocalRow<T>> {
             previous.translation == null && (translated ||
                 (LyricsParser.isLatinBased(main) && LyricsParser.hasNonLatinScript(text)) ||
                 (LyricsParser.hasNonLatinScript(main) && LyricsParser.isLatinBased(text)) ||
-                (main.hasKana() && text.hasHan() && !text.hasKana())) ->
+                ((main.hasKana() || main.hasHangul() || (!main.hasHan() && main.any { it.isLetter() })) &&
+                    text.hasHan() && !text.hasKana() && !text.hasHangul())) ->
                 result[result.lastIndex] = previous.copy(translation = content)
             else -> result += row
         }

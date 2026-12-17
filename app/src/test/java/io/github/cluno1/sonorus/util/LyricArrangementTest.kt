@@ -152,4 +152,38 @@ class LyricArrangementTest {
             assertEquals("Line $number", line.translation)
         }
     }
+
+    @Test
+    fun shiftedJapaneseAndKoreanLyricsArePairedWithOriginalTimestamps() {
+        val jaLrc = """
+            [00:00.00]老人と海 - ヨルシカ (Yorushika)
+            [00:02.00]词：n-buna
+            [00:14.00]靴紐が解けてる
+            [00:18.00]鞋带松了
+            [00:18.00]木漏れ日は足を舐む
+            [00:22.00]斑驳日光亲吻着脚面
+            [00:22.00]息を吸う音だけ聞こえてる
+            [00:29.00]耳边只有呼吸声浅浅
+            [00:29.00]貴方は今立ち上がる
+            [00:32.00]你站起身来
+        """.trimIndent()
+        val jaLines = LyricsParser.parseLyrics(jaLrc).filter { it.timestamp >= 14_000L }
+        assertEquals(listOf(14_000L, 18_000L, 22_000L, 29_000L), jaLines.map { it.timestamp })
+        assertEquals(listOf("鞋带松了", "斑驳日光亲吻着脚面", "耳边只有呼吸声浅浅", "你站起身来"), jaLines.map { it.translation })
+        assertTrue(jaLines.all { it.romanization == null })
+
+        val koLrc = """
+            [00:10.00]오늘 밤
+            [00:14.00]今夜
+            [00:14.00]별빛 아래
+            [00:18.00]星光之下
+            [00:18.00]우리 둘이
+            [00:22.00]我们两人
+            [00:22.00]춤을 추네
+            [00:26.00]翩翩起舞
+        """.trimIndent()
+        val koLines = LyricsParser.parseLyrics(koLrc)
+        assertEquals(listOf(10_000L, 14_000L, 18_000L, 22_000L), koLines.map { it.timestamp })
+        assertEquals(listOf("今夜", "星光之下", "我们两人", "翩翩起舞"), koLines.map { it.translation })
+    }
 }
