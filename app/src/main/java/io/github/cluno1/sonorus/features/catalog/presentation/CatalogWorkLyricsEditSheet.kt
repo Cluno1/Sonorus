@@ -28,8 +28,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import io.github.cluno1.sonorus.R
+import io.github.cluno1.sonorus.shared.presentation.components.lyrics.LyricsEditorAssistBar
 import io.github.cluno1.sonorus.features.catalog.di.CatalogModule
 import io.github.cluno1.sonorus.features.catalog.domain.CatalogFailure
 import io.github.cluno1.sonorus.features.catalog.domain.CatalogLyricsVariant
@@ -82,10 +85,12 @@ internal fun CatalogWorkLyricsEditSheet(
     val scope = rememberCoroutineScope()
     val gate = remember { CatalogRoomWriteGate() }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var text by remember(target) { mutableStateOf(target.text) }
+    var textValue by remember(target) {
+        mutableStateOf(TextFieldValue(target.text, TextRange(target.text.length)))
+    }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val changed = text.trim() != target.text.trim()
+    val changed = textValue.text.trim() != target.text.trim()
 
     fun save() {
         if (!gate.tryStart()) return
@@ -94,7 +99,7 @@ internal fun CatalogWorkLyricsEditSheet(
         scope.launch {
             try {
                 CatalogModule.repository(context)
-                    .replaceWorkLyrics(work.id, target.language, text, work.revision)
+                    .replaceWorkLyrics(work.id, target.language, textValue.text, work.revision)
                     .fold(
                         onSuccess = { updated ->
                             RhythmMessages.success(context, context.getString(R.string.work_lyrics_edit_saved))
@@ -139,9 +144,15 @@ internal fun CatalogWorkLyricsEditSheet(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            LyricsEditorAssistBar(
+                value = textValue,
+                timed = false,
+                enabled = !saving,
+                onValueChange = { textValue = it },
+            )
             OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
+                value = textValue,
+                onValueChange = { textValue = it },
                 enabled = !saving,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -152,7 +163,7 @@ internal fun CatalogWorkLyricsEditSheet(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.align(androidx.compose.ui.Alignment.End)) {
                 TextButton(enabled = !saving, onClick = onDismiss) { Text(stringResource(R.string.rooms_cancel)) }
-                Button(enabled = !saving && changed && text.isNotBlank(), onClick = ::save) {
+                Button(enabled = !saving && changed && textValue.text.isNotBlank(), onClick = ::save) {
                     if (saving) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                     } else {

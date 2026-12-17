@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lyrics_assist_voice1">Part 1</string>
+    <string name="lyrics_assist_voice2">Part 2</string>
+    <string name="lyrics_assist_chorus">Chorus</string>
+    <string name="lyrics_assist_harmony">Harmony</string>
+    <string name="lyrics_assist_add_translation">+ Translation</string>
+    <string name="lyrics_assist_add_reading">+ Reading</string>
+    <string name="lyrics_assist_template_button">Templates</string>
+    <string name="lyrics_assist_template_chorus">Duet / chorus template</string>
+    <string name="lyrics_assist_template_bilingual">Bilingual template</string>
+    <string name="lyrics_assist_placeholder_translation">Translation</string>
+    <string name="lyrics_assist_placeholder_reading">Reading</string>
+    <string name="lyrics_assist_template_chorus_timed">[00:00.00]v1: First line\n[00:00.00]v2: Second line\n[00:00.00]v3: Chorus together\n[00:00.00]和声：Backing vocals</string>
+    <string name="lyrics_assist_template_chorus_plain">v1: First line\nv2: Second line\nv3: Chorus together\n和声：Backing vocals</string>
+    <string name="lyrics_assist_template_bilingual_timed">[00:00.00]Original line\n[00:00.00](Translation)</string>
+    <string name="lyrics_assist_template_bilingual_plain">Original line\n(Translation)</string>
+</resources>

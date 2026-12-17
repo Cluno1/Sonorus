@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lyrics_assist_voice1">男聲</string>
+    <string name="lyrics_assist_voice2">女聲</string>
+    <string name="lyrics_assist_chorus">合唱</string>
+    <string name="lyrics_assist_harmony">和聲</string>
+    <string name="lyrics_assist_add_translation">+譯文</string>
+    <string name="lyrics_assist_add_reading">+讀音</string>
+    <string name="lyrics_assist_template_button">範本</string>
+    <string name="lyrics_assist_template_chorus">插入合唱/對唱範本</string>
+    <string name="lyrics_assist_template_bilingual">插入雙語/多語言範本</string>
+    <string name="lyrics_assist_placeholder_translation">譯文</string>
+    <string name="lyrics_assist_placeholder_reading">讀音</string>
+    <string name="lyrics_assist_template_chorus_timed">[00:00.00]男：第一句歌詞\n[00:00.00]女：第二句歌詞\n[00:00.00]合唱：副歌合唱部分\n[00:00.00]和聲：背景和聲</string>
+    <string name="lyrics_assist_template_chorus_plain">男：第一句歌詞\n女：第二句歌詞\n合唱：副歌合唱部分\n和聲：背景和聲</string>
+    <string name="lyrics_assist_template_bilingual_timed">[00:00.00]原文歌詞\n[00:00.00](中文譯文)</string>
+    <string name="lyrics_assist_template_bilingual_plain">原文歌詞\n(中文譯文)</string>
+</resources>

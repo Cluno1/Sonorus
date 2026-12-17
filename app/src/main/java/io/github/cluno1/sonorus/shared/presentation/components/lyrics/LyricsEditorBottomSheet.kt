@@ -1392,6 +1392,21 @@ fun LyricsEditorBottomSheet(
                         .fillMaxHeight()
                         .padding(horizontal = 16.dp)
                 ) {
+                    LyricsEditorAssistBar(
+                        value = editorValue,
+                        timed = selectedFormat != LyricFormat.SOURCE,
+                        onValueChange = {
+                            val textChanged = it.text != editorValue.text
+                            editorValue = it
+                            timingLineIndex = LrcTimingEditor.lineIndexAtOffset(
+                                it.text,
+                                it.selection.end,
+                            )
+                            updateEditedLyrics(it.text)
+                            if (textChanged) catalogEditDirty = true
+                        },
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
                     OutlinedTextField(
                         value = editorValue,
                         onValueChange = {
