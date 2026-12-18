@@ -15,4 +15,5 @@
     <string name="lyrics_assist_template_chorus_plain">男：第一句歌词\n女：第二句歌词\n合唱：副歌合唱部分\n和声：背景和声</string>
     <string name="lyrics_assist_template_bilingual_timed">[00:00.00]原文歌词\n[00:00.00](中文译文)</string>
     <string name="lyrics_assist_template_bilingual_plain">原文歌词\n(中文译文)</string>
+    <string name="lyrics_assist_hide_keyboard">收起键盘</string>
 </resources>

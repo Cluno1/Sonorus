@@ -15,4 +15,5 @@
     <string name="lyrics_assist_template_chorus_plain">v1: First line\nv2: Second line\nv3: Chorus together\n和声：Backing vocals</string>
     <string name="lyrics_assist_template_bilingual_timed">[00:00.00]Original line\n[00:00.00](Translation)</string>
     <string name="lyrics_assist_template_bilingual_plain">Original line\n(Translation)</string>
+    <string name="lyrics_assist_hide_keyboard">Done typing</string>
 </resources>

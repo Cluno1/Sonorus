@@ -42,7 +42,11 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
@@ -80,11 +84,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -196,7 +207,7 @@ private fun getInitialFolderUri(filePath: String?): Uri? {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
 fun LyricsEditorBottomSheet(
     lyricsData: LyricsData?,
@@ -231,6 +242,28 @@ fun LyricsEditorBottomSheet(
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+    val focusManager = LocalFocusManager.current
+    val softwareKeyboardController = LocalSoftwareKeyboardController.current
+    val editorInteractionSource = remember { MutableInteractionSource() }
+    var editorHasFocus by remember(editorSessionKey) { mutableStateOf(false) }
+    var imeUnlocked by remember(editorSessionKey) { mutableStateOf(false) }
+    var wasImeVisible by remember(editorSessionKey) { mutableStateOf(false) }
+
+    LaunchedEffect(isImeVisible) {
+        if (wasImeVisible && !isImeVisible) {
+            imeUnlocked = false
+            focusManager.clearFocus()
+        }
+        wasImeVisible = isImeVisible
+    }
+
+    LaunchedEffect(editorInteractionSource) {
+        editorInteractionSource.interactions.collect { interaction ->
+            if (interaction is PressInteraction.Release && editorHasFocus && !imeUnlocked) {
+                imeUnlocked = true
+            }
+        }
+    }
     val scope = rememberCoroutineScope()
     val toolsScrollState = rememberScrollState()
     var toolsExpanded by remember { mutableStateOf(false) }
@@ -888,9 +921,9 @@ fun LyricsEditorBottomSheet(
                 .fillMaxWidth()
                 .fillMaxHeight()
         ) {
-            // Header with animation
+            // Header with animation (hidden when IME is open so editing area gets maximum height)
             AnimatedVisibility(
-                visible = showContent,
+                visible = showContent && !isImeVisible,
                 enter = fadeIn() + slideInVertically { it },
                 exit = fadeOut() + slideOutVertically { it }
             ) {
@@ -1182,7 +1215,7 @@ fun LyricsEditorBottomSheet(
 
             // Timestamp Adjustment Controls
             AnimatedVisibility(
-                visible = showContent && selectedFormat != LyricFormat.WORD_BY_WORD,
+                visible = showContent && selectedFormat != LyricFormat.WORD_BY_WORD && !isImeVisible,
                 enter = fadeIn() + slideInVertically { it },
                 exit = fadeOut() + slideOutVertically { it }
             ) {
@@ -1395,6 +1428,15 @@ fun LyricsEditorBottomSheet(
                     LyricsEditorAssistBar(
                         value = editorValue,
                         timed = selectedFormat != LyricFormat.SOURCE,
+                        onHideKeyboard = if (isImeVisible) {
+                            {
+                                imeUnlocked = false
+                                softwareKeyboardController?.hide()
+                                focusManager.clearFocus()
+                            }
+                        } else {
+                            null
+                        },
                         onValueChange = {
                             val textChanged = it.text != editorValue.text
                             editorValue = it
@@ -1407,21 +1449,35 @@ fun LyricsEditorBottomSheet(
                         },
                         modifier = Modifier.padding(bottom = 6.dp),
                     )
-                    OutlinedTextField(
-                        value = editorValue,
-                        onValueChange = {
-                            val textChanged = it.text != editorValue.text
-                            editorValue = it
-                            timingLineIndex = LrcTimingEditor.lineIndexAtOffset(
-                                it.text,
-                                it.selection.end,
-                            )
-                            updateEditedLyrics(it.text)
-                            if (textChanged) catalogEditDirty = true
+                    InterceptPlatformTextInput(
+                        interceptor = { request, nextHandler ->
+                            if (!imeUnlocked) {
+                                snapshotFlow { imeUnlocked }.first { it }
+                            }
+                            softwareKeyboardController?.show()
+                            nextHandler.startInputMethod(request)
                         },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .fillMaxHeight(),
+                    ) {
+                        OutlinedTextField(
+                            value = editorValue,
+                            onValueChange = {
+                                val textChanged = it.text != editorValue.text
+                                editorValue = it
+                                timingLineIndex = LrcTimingEditor.lineIndexAtOffset(
+                                    it.text,
+                                    it.selection.end,
+                                )
+                                updateEditedLyrics(it.text)
+                                if (textChanged) catalogEditDirty = true
+                            },
+                            interactionSource = editorInteractionSource,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .fillMaxHeight()
+                                .onFocusChanged { state ->
+                                    editorHasFocus = state.isFocused
+                                    if (!state.isFocused) imeUnlocked = false
+                                },
                         placeholder = {
                             Text(
                                 text = when (selectedFormat) {
@@ -1441,11 +1497,12 @@ fun LyricsEditorBottomSheet(
                             unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.3f)
                         ),
                         shape = RoundedCornerShape(16.dp)
-                    )
+                        )
+                    }
                 }
             }
 
-            if (timingTarget != null) {
+            if (timingTarget != null && !isImeVisible) {
                 LyricsTimingWorkbench(
                     target = timingTarget,
                     currentPositionMs = currentPlaybackPositionMs,
@@ -1552,7 +1609,8 @@ fun LyricsEditorBottomSheet(
                 )
             }
 
-            // Sticky Footer with action buttons
+            // Sticky Footer with action buttons (hidden when IME is open to maximize editing space)
+            if (!isImeVisible) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -1719,6 +1777,7 @@ fun LyricsEditorBottomSheet(
                         }
                     }
             }
+        }
         }
 
         if (showRenameDialog && song != null) {

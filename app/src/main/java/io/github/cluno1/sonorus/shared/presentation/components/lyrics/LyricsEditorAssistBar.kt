@@ -34,6 +34,7 @@ internal fun LyricsEditorAssistBar(
     value: TextFieldValue,
     timed: Boolean,
     enabled: Boolean = true,
+    onHideKeyboard: (() -> Unit)? = null,
     onValueChange: (TextFieldValue) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -53,6 +54,14 @@ internal fun LyricsEditorAssistBar(
             .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        if (onHideKeyboard != null) {
+            AssistChip(
+                onClick = onHideKeyboard,
+                enabled = enabled,
+                label = { Text(stringResource(R.string.lyrics_assist_hide_keyboard)) },
+                modifier = Modifier.height(32.dp),
+            )
+        }
         val voiceChips = listOf(
             EditorVoiceTag.VOICE1 to R.string.lyrics_assist_voice1,
             EditorVoiceTag.VOICE2 to R.string.lyrics_assist_voice2,
