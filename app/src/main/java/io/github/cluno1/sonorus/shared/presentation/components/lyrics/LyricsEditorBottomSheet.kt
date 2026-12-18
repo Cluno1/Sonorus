@@ -88,6 +88,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalContext
@@ -245,6 +247,7 @@ fun LyricsEditorBottomSheet(
     val focusManager = LocalFocusManager.current
     val softwareKeyboardController = LocalSoftwareKeyboardController.current
     val editorInteractionSource = remember { MutableInteractionSource() }
+    val editorFocusRequester = remember { FocusRequester() }
     var editorHasFocus by remember(editorSessionKey) { mutableStateOf(false) }
     var imeUnlocked by remember(editorSessionKey) { mutableStateOf(false) }
     var wasImeVisible by remember(editorSessionKey) { mutableStateOf(false) }
@@ -259,7 +262,7 @@ fun LyricsEditorBottomSheet(
 
     LaunchedEffect(editorInteractionSource) {
         editorInteractionSource.interactions.collect { interaction ->
-            if (interaction is PressInteraction.Release && editorHasFocus && !imeUnlocked) {
+            if (interaction is PressInteraction.Release && !imeUnlocked && (editorHasFocus || editorValue.text.isBlank())) {
                 imeUnlocked = true
             }
         }
@@ -1437,6 +1440,11 @@ fun LyricsEditorBottomSheet(
                         } else {
                             null
                         },
+                        onRequestIme = {
+                            imeUnlocked = true
+                            editorFocusRequester.requestFocus()
+                            softwareKeyboardController?.show()
+                        },
                         onValueChange = {
                             val textChanged = it.text != editorValue.text
                             editorValue = it
@@ -1474,6 +1482,7 @@ fun LyricsEditorBottomSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .fillMaxHeight()
+                                .focusRequester(editorFocusRequester)
                                 .onFocusChanged { state ->
                                     editorHasFocus = state.isFocused
                                     if (!state.isFocused) imeUnlocked = false

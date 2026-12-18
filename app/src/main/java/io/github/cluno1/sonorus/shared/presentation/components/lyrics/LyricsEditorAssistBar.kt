@@ -35,6 +35,7 @@ internal fun LyricsEditorAssistBar(
     timed: Boolean,
     enabled: Boolean = true,
     onHideKeyboard: (() -> Unit)? = null,
+    onRequestIme: (() -> Unit)? = null,
     onValueChange: (TextFieldValue) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -86,6 +87,7 @@ internal fun LyricsEditorAssistBar(
                         placeholder = translationPlaceholder,
                     ),
                 )
+                onRequestIme?.invoke()
             },
             enabled = enabled,
             label = { Text(stringResource(R.string.lyrics_assist_add_translation)) },
@@ -101,6 +103,7 @@ internal fun LyricsEditorAssistBar(
                         placeholder = readingPlaceholder,
                     ),
                 )
+                onRequestIme?.invoke()
             },
             enabled = enabled,
             label = { Text(stringResource(R.string.lyrics_assist_add_reading)) },
