@@ -45,8 +45,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
@@ -244,29 +242,6 @@ fun LyricsEditorBottomSheet(
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
-    val focusManager = LocalFocusManager.current
-    val softwareKeyboardController = LocalSoftwareKeyboardController.current
-    val editorInteractionSource = remember { MutableInteractionSource() }
-    val editorFocusRequester = remember { FocusRequester() }
-    var editorHasFocus by remember(editorSessionKey) { mutableStateOf(false) }
-    var imeUnlocked by remember(editorSessionKey) { mutableStateOf(false) }
-    var wasImeVisible by remember(editorSessionKey) { mutableStateOf(false) }
-
-    LaunchedEffect(isImeVisible) {
-        if (wasImeVisible && !isImeVisible) {
-            imeUnlocked = false
-            focusManager.clearFocus()
-        }
-        wasImeVisible = isImeVisible
-    }
-
-    LaunchedEffect(editorInteractionSource) {
-        editorInteractionSource.interactions.collect { interaction ->
-            if (interaction is PressInteraction.Release && !imeUnlocked && (editorHasFocus || editorValue.text.isBlank())) {
-                imeUnlocked = true
-            }
-        }
-    }
     val scope = rememberCoroutineScope()
     val toolsScrollState = rememberScrollState()
     var toolsExpanded by remember { mutableStateOf(false) }
@@ -831,6 +806,29 @@ fun LyricsEditorBottomSheet(
         mutableStateOf(TextFieldValue(editedLyrics, TextRange(editedLyrics.length)))
     }
     val editorSessionKey = song?.id ?: songTitle
+    val focusManager = LocalFocusManager.current
+    val softwareKeyboardController = LocalSoftwareKeyboardController.current
+    val editorInteractionSource = remember { MutableInteractionSource() }
+    val editorFocusRequester = remember { FocusRequester() }
+    var editorHasFocus by remember(editorSessionKey) { mutableStateOf(false) }
+    var imeUnlocked by remember(editorSessionKey) { mutableStateOf(false) }
+    var wasImeVisible by remember(editorSessionKey) { mutableStateOf(false) }
+
+    LaunchedEffect(isImeVisible) {
+        if (wasImeVisible && !isImeVisible) {
+            imeUnlocked = false
+            focusManager.clearFocus()
+        }
+        wasImeVisible = isImeVisible
+    }
+
+    LaunchedEffect(editorInteractionSource) {
+        editorInteractionSource.interactions.collect { interaction ->
+            if (interaction is PressInteraction.Release && !imeUnlocked && (editorHasFocus || editorValue.text.isBlank())) {
+                imeUnlocked = true
+            }
+        }
+    }
     // Saving a stamp refreshes lyricsData with the just-saved lyrics. That refresh belongs to
     // the same editor session and must not move the timing cursor back to the first line.
     var timingLineIndex by remember(editorSessionKey) { mutableIntStateOf(0) }
