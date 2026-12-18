@@ -2,11 +2,15 @@ package io.github.cluno1.sonorus.features.catalog.presentation
 
 import io.github.cluno1.sonorus.shared.presentation.components.common.RhythmMessages
 import android.util.Log
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,17 +24,28 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.first
 import io.github.cluno1.sonorus.R
 import io.github.cluno1.sonorus.shared.presentation.components.lyrics.LyricsEditorAssistBar
 import io.github.cluno1.sonorus.features.catalog.di.CatalogModule
@@ -72,7 +87,7 @@ internal fun workLyricsEditTarget(
  * (someone saved first) closes the sheet and reloads the page instead of overwriting them.
  * Time-synced lyrics stay with the songs (player lyrics editor).
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
 internal fun CatalogWorkLyricsEditSheet(
     work: WorkSummary,
@@ -85,12 +100,37 @@ internal fun CatalogWorkLyricsEditSheet(
     val scope = rememberCoroutineScope()
     val gate = remember { CatalogRoomWriteGate() }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val density = LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+    val focusManager = LocalFocusManager.current
+    val softwareKeyboardController = LocalSoftwareKeyboardController.current
+    val editorInteractionSource = remember { MutableInteractionSource() }
+    val editorFocusRequester = remember { FocusRequester() }
+    var editorHasFocus by remember(target) { mutableStateOf(false) }
+    var imeUnlocked by remember(target) { mutableStateOf(false) }
+    var wasImeVisible by remember(target) { mutableStateOf(false) }
     var textValue by remember(target) {
         mutableStateOf(TextFieldValue(target.text, TextRange(target.text.length)))
     }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val changed = textValue.text.trim() != target.text.trim()
+
+    LaunchedEffect(isImeVisible) {
+        if (wasImeVisible && !isImeVisible) {
+            imeUnlocked = false
+            focusManager.clearFocus()
+        }
+        wasImeVisible = isImeVisible
+    }
+
+    LaunchedEffect(editorInteractionSource) {
+        editorInteractionSource.interactions.collect { interaction ->
+            if (interaction is PressInteraction.Release && !imeUnlocked && (editorHasFocus || textValue.text.isBlank())) {
+                imeUnlocked = true
+            }
+        }
+    }
 
     fun save() {
         if (!gate.tryStart()) return
@@ -135,39 +175,73 @@ internal fun CatalogWorkLyricsEditSheet(
                 .imePadding(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = stringResource(R.string.work_lyrics_edit_title, target.language),
-                style = MaterialTheme.typography.titleLarge,
-            )
-            Text(
-                text = stringResource(R.string.work_lyrics_edit_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (!isImeVisible) {
+                Text(
+                    text = stringResource(R.string.work_lyrics_edit_title, target.language),
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                Text(
+                    text = stringResource(R.string.work_lyrics_edit_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             LyricsEditorAssistBar(
                 value = textValue,
                 timed = false,
                 enabled = !saving,
+                onHideKeyboard = if (isImeVisible) {
+                    {
+                        imeUnlocked = false
+                        softwareKeyboardController?.hide()
+                        focusManager.clearFocus()
+                    }
+                } else {
+                    null
+                },
+                onRequestIme = {
+                    imeUnlocked = true
+                    editorFocusRequester.requestFocus()
+                    softwareKeyboardController?.show()
+                },
                 onValueChange = { textValue = it },
             )
-            OutlinedTextField(
-                value = textValue,
-                onValueChange = { textValue = it },
-                enabled = !saving,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 240.dp, max = 460.dp),
-            )
+            InterceptPlatformTextInput(
+                interceptor = { request, nextHandler ->
+                    if (!imeUnlocked) {
+                        snapshotFlow { imeUnlocked }.first { it }
+                    }
+                    softwareKeyboardController?.show()
+                    nextHandler.startInputMethod(request)
+                },
+            ) {
+                OutlinedTextField(
+                    value = textValue,
+                    onValueChange = { textValue = it },
+                    enabled = !saving,
+                    interactionSource = editorInteractionSource,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 240.dp, max = 460.dp)
+                        .focusRequester(editorFocusRequester)
+                        .onFocusChanged { state ->
+                            editorHasFocus = state.isFocused
+                            if (!state.isFocused) imeUnlocked = false
+                        },
+                )
+            }
             error?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.align(androidx.compose.ui.Alignment.End)) {
-                TextButton(enabled = !saving, onClick = onDismiss) { Text(stringResource(R.string.rooms_cancel)) }
-                Button(enabled = !saving && changed && textValue.text.isNotBlank(), onClick = ::save) {
-                    if (saving) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    } else {
-                        Text(stringResource(R.string.work_lyrics_edit_save))
+            if (!isImeVisible) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.align(androidx.compose.ui.Alignment.End)) {
+                    TextButton(enabled = !saving, onClick = onDismiss) { Text(stringResource(R.string.rooms_cancel)) }
+                    Button(enabled = !saving && changed && textValue.text.isNotBlank(), onClick = ::save) {
+                        if (saving) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                            Text(stringResource(R.string.work_lyrics_edit_save))
+                        }
                     }
                 }
             }
