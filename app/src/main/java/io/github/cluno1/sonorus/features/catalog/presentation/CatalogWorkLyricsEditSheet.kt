@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -48,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.first
 import io.github.cluno1.sonorus.R
 import io.github.cluno1.sonorus.shared.presentation.components.lyrics.LyricsEditorAssistBar
+import io.github.cluno1.sonorus.util.LyricsEditorAssist
 import io.github.cluno1.sonorus.features.catalog.di.CatalogModule
 import io.github.cluno1.sonorus.features.catalog.domain.CatalogFailure
 import io.github.cluno1.sonorus.features.catalog.domain.CatalogLyricsVariant
@@ -104,6 +106,7 @@ internal fun CatalogWorkLyricsEditSheet(
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
     val focusManager = LocalFocusManager.current
     val softwareKeyboardController = LocalSoftwareKeyboardController.current
+    val hostView = LocalView.current
     val editorInteractionSource = remember { MutableInteractionSource() }
     val editorFocusRequester = remember { FocusRequester() }
     var editorHasFocus by remember(target) { mutableStateOf(false) }
@@ -193,8 +196,12 @@ internal fun CatalogWorkLyricsEditSheet(
                 onHideKeyboard = if (isImeVisible) {
                     {
                         imeUnlocked = false
-                        softwareKeyboardController?.hide()
-                        focusManager.clearFocus()
+                        LyricsEditorAssist.hideKeyboard(
+                            context = context,
+                            view = hostView,
+                            focusManager = focusManager,
+                            softwareKeyboardController = softwareKeyboardController,
+                        )
                     }
                 } else {
                     null

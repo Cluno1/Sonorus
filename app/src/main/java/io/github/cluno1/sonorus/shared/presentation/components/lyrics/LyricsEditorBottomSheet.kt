@@ -95,6 +95,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -808,6 +809,7 @@ fun LyricsEditorBottomSheet(
     val editorSessionKey = song?.id ?: songTitle
     val focusManager = LocalFocusManager.current
     val softwareKeyboardController = LocalSoftwareKeyboardController.current
+    val hostView = LocalView.current
     val editorInteractionSource = remember { MutableInteractionSource() }
     val editorFocusRequester = remember { FocusRequester() }
     var editorHasFocus by remember(editorSessionKey) { mutableStateOf(false) }
@@ -1432,8 +1434,12 @@ fun LyricsEditorBottomSheet(
                         onHideKeyboard = if (isImeVisible) {
                             {
                                 imeUnlocked = false
-                                softwareKeyboardController?.hide()
-                                focusManager.clearFocus()
+                                LyricsEditorAssist.hideKeyboard(
+                                    context = context,
+                                    view = hostView,
+                                    focusManager = focusManager,
+                                    softwareKeyboardController = softwareKeyboardController,
+                                )
                             }
                         } else {
                             null

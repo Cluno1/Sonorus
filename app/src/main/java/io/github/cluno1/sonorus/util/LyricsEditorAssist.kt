@@ -1,5 +1,10 @@
 package io.github.cluno1.sonorus.util
 
+import android.content.Context
+import android.view.View
+import android.view.inputmethod.InputMethodManager
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 
@@ -133,5 +138,21 @@ object LyricsEditorAssist {
             if (offset >= lineStarts[i]) return i
         }
         return 0
+    }
+
+    /**
+     * Dismisses the IME from the actual host [view] window (essential inside ModalBottomSheet
+     * Dialog windows where Activity-scoped SoftwareKeyboardController may target the wrong token).
+     */
+    fun hideKeyboard(
+        context: Context,
+        view: View,
+        focusManager: FocusManager,
+        softwareKeyboardController: SoftwareKeyboardController?,
+    ) {
+        focusManager.clearFocus(force = true)
+        softwareKeyboardController?.hide()
+        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.hideSoftInputFromWindow(view.windowToken, 0)
     }
 }
