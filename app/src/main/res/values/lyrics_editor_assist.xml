@@ -19,6 +19,7 @@
     <string name="lyrics_draft_save">Save draft</string>
     <string name="lyrics_draft_restore">Restore draft</string>
     <string name="lyrics_draft_saved">Draft saved</string>
+    <string name="lyrics_draft_saved_dialog_body">Saved to local drafts. Next time you open this song, tap "Restore draft" to continue editing.</string>
     <string name="lyrics_draft_restored">Draft restored</string>
     <string name="lyrics_draft_clear">Clear draft</string>
     <string name="lyrics_ab_set_a">Set A</string>

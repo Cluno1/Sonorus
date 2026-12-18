@@ -820,6 +820,7 @@ fun LyricsEditorBottomSheet(
     var savedDraft by remember(editorSessionKey) {
         mutableStateOf(LyricsEditorDraftStore.load(context, editorSessionKey))
     }
+    var showDraftSavedDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(isImeVisible) {
         if (wasImeVisible && !isImeVisible) {
@@ -1788,7 +1789,7 @@ fun LyricsEditorBottomSheet(
                                 if (editedLyrics.isNotBlank()) {
                                     LyricsEditorDraftStore.save(context, editorSessionKey, editedLyrics)
                                     savedDraft = editedLyrics
-                                    RhythmMessages.success(context, context.getString(R.string.lyrics_draft_saved))
+                                    showDraftSavedDialog = true
                                 }
                             },
                             enabled = editedLyrics.isNotBlank(),
@@ -2126,6 +2127,19 @@ fun LyricsEditorBottomSheet(
                     },
                 ) {
                     Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+
+    if (showDraftSavedDialog) {
+        AlertDialog(
+            onDismissRequest = { showDraftSavedDialog = false },
+            title = { Text(stringResource(R.string.lyrics_draft_saved)) },
+            text = { Text(stringResource(R.string.lyrics_draft_saved_dialog_body)) },
+            confirmButton = {
+                TextButton(onClick = { showDraftSavedDialog = false }) {
+                    Text(stringResource(android.R.string.ok))
                 }
             },
         )

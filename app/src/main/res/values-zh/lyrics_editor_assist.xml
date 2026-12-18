@@ -19,6 +19,7 @@
     <string name="lyrics_draft_save">存草稿</string>
     <string name="lyrics_draft_restore">恢复草稿</string>
     <string name="lyrics_draft_saved">草稿已保存</string>
+    <string name="lyrics_draft_saved_dialog_body">已暂存到本机，下次打开这首歌点击“恢复草稿”即可继续编辑。</string>
     <string name="lyrics_draft_restored">已恢复草稿</string>
     <string name="lyrics_draft_clear">清除草稿</string>
     <string name="lyrics_ab_set_a">设 A</string>

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -122,6 +123,7 @@ internal fun CatalogWorkLyricsEditSheet(
     var savedDraft by remember(draftKey) {
         mutableStateOf(LyricsEditorDraftStore.load(context, draftKey))
     }
+    var showDraftSavedDialog by remember { mutableStateOf(false) }
     var textValue by remember(target) {
         mutableStateOf(TextFieldValue(target.text, TextRange(target.text.length)))
     }
@@ -286,7 +288,7 @@ internal fun CatalogWorkLyricsEditSheet(
                         onClick = {
                             LyricsEditorDraftStore.save(context, draftKey, textValue.text)
                             savedDraft = textValue.text
-                            RhythmMessages.success(context, context.getString(R.string.lyrics_draft_saved))
+                            showDraftSavedDialog = true
                         },
                         modifier = Modifier.height(34.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp),
@@ -316,5 +318,18 @@ internal fun CatalogWorkLyricsEditSheet(
                 }
             }
         }
+    }
+
+    if (showDraftSavedDialog) {
+        AlertDialog(
+            onDismissRequest = { showDraftSavedDialog = false },
+            title = { Text(stringResource(R.string.lyrics_draft_saved)) },
+            text = { Text(stringResource(R.string.lyrics_draft_saved_dialog_body)) },
+            confirmButton = {
+                TextButton(onClick = { showDraftSavedDialog = false }) {
+                    Text(stringResource(android.R.string.ok))
+                }
+            },
+        )
     }
 }
