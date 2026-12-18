@@ -2864,7 +2864,10 @@
     <string name="catalog_copy_smart_enrollment">複製智慧文字</string>
     <string name="catalog_smart_enrollment_copied">智慧登錄文字已複製</string>
     <string name="catalog_share_smart_enrollment">分享智慧文字</string>
-    <string name="catalog_smart_enrollment_share_text">複製整段到 Sonorus 音樂庫伺服器頁：%1$s</string>
+    <string name="catalog_smart_enrollment_share_text">複製整段文字，開啟 Sonorous 登錄裝置。%1$s</string>
+    <string name="catalog_clipboard_invite_title">收到裝置登錄邀請</string>
+    <string name="catalog_clipboard_invite_message">要將這台裝置登錄到 %1$s 嗎？請確認你信任此伺服器。</string>
+    <string name="catalog_clipboard_invite_replace">要將這台裝置登錄到 %1$s 嗎？這會取代目前的登錄，可能清空播放佇列。</string>
     <string name="catalog_smart_enrollment_admin_notice">智慧文字包含短時間有效的一次性登錄憑證，請只傳送給目標使用者。</string>
     <string name="catalog_smart_enrollment_generation_failed">無法產生智慧登錄文字</string>
     <string name="settings_device_metadata_group">本機音樂中繼資料</string>

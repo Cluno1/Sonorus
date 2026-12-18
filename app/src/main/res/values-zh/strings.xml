@@ -2880,7 +2880,10 @@
     <string name="catalog_copy_smart_enrollment">复制智能文本</string>
     <string name="catalog_smart_enrollment_copied">智能登记文本已复制</string>
     <string name="catalog_share_smart_enrollment">分享智能文本</string>
-    <string name="catalog_smart_enrollment_share_text">复制整段到 Sonorus 音乐库服务器页：%1$s</string>
+    <string name="catalog_smart_enrollment_share_text">复制整段文字，打开 Sonorous 登记设备。%1$s</string>
+    <string name="catalog_clipboard_invite_title">收到设备登记邀请</string>
+    <string name="catalog_clipboard_invite_message">要将这台设备登记到 %1$s 吗？请确认你信任该服务器。</string>
+    <string name="catalog_clipboard_invite_replace">要将这台设备登记到 %1$s 吗？这会替换当前登记，可能清空播放队列。</string>
     <string name="catalog_smart_enrollment_admin_notice">智能文本包含短时有效的一次性登记凭据，请只发送给目标用户。</string>
     <string name="catalog_smart_enrollment_generation_failed">无法生成智能登记文本</string>
     <string name="settings_device_metadata_group">本地音乐元数据</string>

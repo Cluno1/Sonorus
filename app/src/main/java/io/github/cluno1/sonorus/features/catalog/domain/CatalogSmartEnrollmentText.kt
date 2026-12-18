@@ -42,7 +42,8 @@ class CatalogSmartEnrollmentException(
  */
 object CatalogSmartEnrollmentText {
     const val TOKEN_PREFIX = "S1A."
-    const val MAX_TOKEN_LENGTH = 96
+    // S1A with music.sonorous.icu takes 103 characters including the prefix.
+    const val MAX_TOKEN_LENGTH = 112
     const val MAX_INPUT_LENGTH = 4 * 1024
 
     private const val NONCE_LENGTH = 12

@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import io.github.cluno1.sonorus.R
 import io.github.cluno1.sonorus.features.catalog.domain.CatalogIssuedInvite
 import io.github.cluno1.sonorus.features.catalog.domain.CatalogSmartEnrollmentText
+import io.github.cluno1.sonorus.shared.presentation.components.player.rememberOutgoingShare
 import io.github.cluno1.sonorus.features.catalog.data.remote.CatalogEndpoint
 import io.github.cluno1.sonorus.shared.presentation.components.common.CollapsibleHeaderScreen
 import io.github.cluno1.sonorus.shared.presentation.components.icons.Icon
@@ -441,7 +442,7 @@ internal fun CatalogIssuedInviteDialog(
     )
 
     fun withSmartText(action: (String) -> Unit) {
-        runCatching { createSmartText() }
+        runCatching { createSmartText().also { rememberOutgoingShare(context, it) } }
             .onSuccess(action)
             .onFailure {
                 RhythmMessages.error(context, R.string.catalog_smart_enrollment_generation_failed)

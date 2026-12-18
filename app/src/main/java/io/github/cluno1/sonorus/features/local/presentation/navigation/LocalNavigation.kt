@@ -5,7 +5,7 @@
 
 package io.github.cluno1.sonorus.features.local.presentation.navigation
 
-import io.github.cluno1.sonorus.shared.presentation.components.player.SongShareDialog
+import io.github.cluno1.sonorus.shared.presentation.components.player.ClipboardShareDialog
 import io.github.cluno1.sonorus.shared.presentation.components.player.shareSongText
 import io.github.cluno1.sonorus.shared.presentation.components.common.playlistBatchAddMessage
 import io.github.cluno1.sonorus.features.local.presentation.viewmodel.queueWholeCollection
@@ -1453,7 +1453,10 @@ private fun LocalNavigationContent(
         } else if (playNext) viewModel.playNext(song)
         else viewModel.addSongToQueue(song)
     }
-    SongShareDialog(
+    ClipboardShareDialog(
+        enrollmentBusy = catalogState.loading,
+        alreadyConfigured = catalogState.configured || catalogState.deviceRegistered,
+        onEnroll = catalogViewModel::enrollDevice,
         playerReady = playerConnected,
         libraryReady = localLibraryInitialized,
         deviceSongs = songs,

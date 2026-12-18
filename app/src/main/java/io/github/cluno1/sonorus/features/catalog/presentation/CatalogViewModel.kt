@@ -125,6 +125,7 @@ class CatalogViewModel(application: Application) : AndroidViewModel(application)
                         currentDeviceId = connection.deviceId,
                         loading = false,
                     )
+                    RhythmMessages.success(getApplication<Application>(), R.string.catalog_device_registered)
                     refreshLibrary()
                 },
                 onFailure = { _state.value = _state.value.copy(loading = false, error = message(it)) },
