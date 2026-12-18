@@ -16,4 +16,12 @@
     <string name="lyrics_assist_template_bilingual_timed">[00:00.00]原文歌词\n[00:00.00](中文译文)</string>
     <string name="lyrics_assist_template_bilingual_plain">原文歌词\n(中文译文)</string>
     <string name="lyrics_assist_hide_keyboard">收起键盘</string>
+    <string name="lyrics_draft_save">存草稿</string>
+    <string name="lyrics_draft_restore">恢复草稿</string>
+    <string name="lyrics_draft_saved">草稿已保存</string>
+    <string name="lyrics_draft_restored">已恢复草稿</string>
+    <string name="lyrics_draft_clear">清除草稿</string>
+    <string name="lyrics_ab_set_a">设 A</string>
+    <string name="lyrics_ab_set_b">设 B</string>
+    <string name="lyrics_ab_active">A–B ✕</string>
 </resources>

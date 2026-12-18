@@ -10,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -53,14 +54,14 @@ internal fun LyricsEditorAssistBar(
         modifier = modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         if (onHideKeyboard != null) {
             AssistChip(
                 onClick = onHideKeyboard,
                 enabled = enabled,
-                label = { Text(stringResource(R.string.lyrics_assist_hide_keyboard)) },
-                modifier = Modifier.height(32.dp),
+                label = { Text(stringResource(R.string.lyrics_assist_hide_keyboard), style = MaterialTheme.typography.labelSmall) },
+                modifier = Modifier.height(28.dp),
             )
         }
         val voiceChips = listOf(
@@ -73,8 +74,8 @@ internal fun LyricsEditorAssistBar(
             AssistChip(
                 onClick = { onValueChange(LyricsEditorAssist.toggleVoicePrefix(value, tag)) },
                 enabled = enabled,
-                label = { Text(stringResource(labelRes)) },
-                modifier = Modifier.height(32.dp),
+                label = { Text(stringResource(labelRes), style = MaterialTheme.typography.labelSmall) },
+                modifier = Modifier.height(28.dp),
             )
         }
         AssistChip(
@@ -90,8 +91,8 @@ internal fun LyricsEditorAssistBar(
                 onRequestIme?.invoke()
             },
             enabled = enabled,
-            label = { Text(stringResource(R.string.lyrics_assist_add_translation)) },
-            modifier = Modifier.height(32.dp),
+            label = { Text(stringResource(R.string.lyrics_assist_add_translation), style = MaterialTheme.typography.labelSmall) },
+            modifier = Modifier.height(28.dp),
         )
         AssistChip(
             onClick = {
@@ -106,15 +107,15 @@ internal fun LyricsEditorAssistBar(
                 onRequestIme?.invoke()
             },
             enabled = enabled,
-            label = { Text(stringResource(R.string.lyrics_assist_add_reading)) },
-            modifier = Modifier.height(32.dp),
+            label = { Text(stringResource(R.string.lyrics_assist_add_reading), style = MaterialTheme.typography.labelSmall) },
+            modifier = Modifier.height(28.dp),
         )
         Box {
             AssistChip(
                 onClick = { templateMenuExpanded = true },
                 enabled = enabled,
-                label = { Text(stringResource(R.string.lyrics_assist_template_button)) },
-                modifier = Modifier.height(32.dp),
+                label = { Text(stringResource(R.string.lyrics_assist_template_button), style = MaterialTheme.typography.labelSmall) },
+                modifier = Modifier.height(28.dp),
             )
             DropdownMenu(
                 expanded = templateMenuExpanded,

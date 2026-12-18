@@ -6,9 +6,11 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
@@ -19,6 +21,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,7 +52,9 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.first
 import io.github.cluno1.sonorus.R
 import io.github.cluno1.sonorus.shared.presentation.components.lyrics.LyricsEditorAssistBar
+import io.github.cluno1.sonorus.util.LrcTimingEditor
 import io.github.cluno1.sonorus.util.LyricsEditorAssist
+import io.github.cluno1.sonorus.util.LyricsEditorDraftStore
 import io.github.cluno1.sonorus.features.catalog.di.CatalogModule
 import io.github.cluno1.sonorus.features.catalog.domain.CatalogFailure
 import io.github.cluno1.sonorus.features.catalog.domain.CatalogLyricsVariant
@@ -109,9 +114,14 @@ internal fun CatalogWorkLyricsEditSheet(
     val hostView = LocalView.current
     val editorInteractionSource = remember { MutableInteractionSource() }
     val editorFocusRequester = remember { FocusRequester() }
+    val draftKey = "work:${work.id}:${target.language}"
     var editorHasFocus by remember(target) { mutableStateOf(false) }
     var imeUnlocked by remember(target) { mutableStateOf(false) }
     var wasImeVisible by remember(target) { mutableStateOf(false) }
+    var lastTappedLineIndex by remember(target) { mutableStateOf<Int?>(null) }
+    var savedDraft by remember(draftKey) {
+        mutableStateOf(LyricsEditorDraftStore.load(context, draftKey))
+    }
     var textValue by remember(target) {
         mutableStateOf(TextFieldValue(target.text, TextRange(target.text.length)))
     }
@@ -122,6 +132,7 @@ internal fun CatalogWorkLyricsEditSheet(
     LaunchedEffect(isImeVisible) {
         if (wasImeVisible && !isImeVisible) {
             imeUnlocked = false
+            lastTappedLineIndex = null
             focusManager.clearFocus()
         }
         wasImeVisible = isImeVisible
@@ -129,8 +140,13 @@ internal fun CatalogWorkLyricsEditSheet(
 
     LaunchedEffect(editorInteractionSource) {
         editorInteractionSource.interactions.collect { interaction ->
-            if (interaction is PressInteraction.Release && !imeUnlocked && (editorHasFocus || textValue.text.isBlank())) {
-                imeUnlocked = true
+            if (interaction is PressInteraction.Release && !imeUnlocked) {
+                val tappedLine = LrcTimingEditor.lineIndexAtOffset(textValue.text, textValue.selection.end)
+                if (textValue.text.isBlank() || (editorHasFocus && lastTappedLineIndex == tappedLine)) {
+                    imeUnlocked = true
+                } else {
+                    lastTappedLineIndex = tappedLine
+                }
             }
         }
     }
@@ -145,6 +161,8 @@ internal fun CatalogWorkLyricsEditSheet(
                     .replaceWorkLyrics(work.id, target.language, textValue.text, work.revision)
                     .fold(
                         onSuccess = { updated ->
+                            LyricsEditorDraftStore.clear(context, draftKey)
+                            savedDraft = null
                             RhythmMessages.success(context, context.getString(R.string.work_lyrics_edit_saved))
                             onSaved(updated)
                         },
@@ -196,6 +214,7 @@ internal fun CatalogWorkLyricsEditSheet(
                 onHideKeyboard = if (isImeVisible) {
                     {
                         imeUnlocked = false
+                        lastTappedLineIndex = null
                         LyricsEditorAssist.hideKeyboard(
                             context = context,
                             view = hostView,
@@ -233,7 +252,10 @@ internal fun CatalogWorkLyricsEditSheet(
                         .focusRequester(editorFocusRequester)
                         .onFocusChanged { state ->
                             editorHasFocus = state.isFocused
-                            if (!state.isFocused) imeUnlocked = false
+                            if (!state.isFocused) {
+                                imeUnlocked = false
+                                lastTappedLineIndex = null
+                            }
                         },
                 )
             }
@@ -241,13 +263,54 @@ internal fun CatalogWorkLyricsEditSheet(
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
             if (!isImeVisible) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.align(androidx.compose.ui.Alignment.End)) {
-                    TextButton(enabled = !saving, onClick = onDismiss) { Text(stringResource(R.string.rooms_cancel)) }
-                    Button(enabled = !saving && changed && textValue.text.isNotBlank(), onClick = ::save) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.align(androidx.compose.ui.Alignment.End),
+                ) {
+                    if (savedDraft != null && savedDraft != textValue.text) {
+                        TextButton(
+                            enabled = !saving,
+                            onClick = {
+                                val restored = savedDraft ?: return@TextButton
+                                textValue = TextFieldValue(restored, TextRange(0))
+                                RhythmMessages.info(context, context.getString(R.string.lyrics_draft_restored))
+                            },
+                            modifier = Modifier.height(34.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                        ) {
+                            Text(stringResource(R.string.lyrics_draft_restore), style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    OutlinedButton(
+                        enabled = !saving && textValue.text.isNotBlank(),
+                        onClick = {
+                            LyricsEditorDraftStore.save(context, draftKey, textValue.text)
+                            savedDraft = textValue.text
+                            RhythmMessages.success(context, context.getString(R.string.lyrics_draft_saved))
+                        },
+                        modifier = Modifier.height(34.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                    ) {
+                        Text(stringResource(R.string.lyrics_draft_save), style = MaterialTheme.typography.labelMedium)
+                    }
+                    TextButton(
+                        enabled = !saving,
+                        onClick = onDismiss,
+                        modifier = Modifier.height(34.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) {
+                        Text(stringResource(R.string.rooms_cancel), style = MaterialTheme.typography.labelMedium)
+                    }
+                    Button(
+                        enabled = !saving && changed && textValue.text.isNotBlank(),
+                        onClick = ::save,
+                        modifier = Modifier.height(34.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                    ) {
                         if (saving) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                         } else {
-                            Text(stringResource(R.string.work_lyrics_edit_save))
+                            Text(stringResource(R.string.work_lyrics_edit_save), style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }

@@ -28,6 +28,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -89,6 +90,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -121,6 +124,8 @@ import io.github.cluno1.sonorus.util.HapticType
 import io.github.cluno1.sonorus.util.LyricsContributionAttribution
 import io.github.cluno1.sonorus.util.LyricsFileUtils
 import io.github.cluno1.sonorus.util.LrcTimingEditor
+import io.github.cluno1.sonorus.util.LyricsEditorAssist
+import io.github.cluno1.sonorus.util.LyricsEditorDraftStore
 import io.github.cluno1.sonorus.util.LrcTimingTarget
 import io.github.cluno1.sonorus.util.RhythmLyricsParser
 import io.github.cluno1.sonorus.shared.data.model.LyricsData
@@ -299,11 +304,7 @@ fun LyricsEditorBottomSheet(
     }
     
     var selectedFormat by remember(lyricsData) {
-        mutableStateOf(
-            if (lyricsData?.wordByWordLyrics?.isNotBlank() == true) LyricFormat.WORD_BY_WORD
-            else if (lyricsData?.syncedLyrics?.isNotBlank() == true) LyricFormat.LINE_BY_LINE
-            else LyricFormat.SOURCE
-        )
+        mutableStateOf(LyricFormat.LINE_BY_LINE)
     }
     
     val sourceForm = remember(lyricsData) {
@@ -815,10 +816,15 @@ fun LyricsEditorBottomSheet(
     var editorHasFocus by remember(editorSessionKey) { mutableStateOf(false) }
     var imeUnlocked by remember(editorSessionKey) { mutableStateOf(false) }
     var wasImeVisible by remember(editorSessionKey) { mutableStateOf(false) }
+    var lastTappedLineIndex by remember(editorSessionKey) { mutableStateOf<Int?>(null) }
+    var savedDraft by remember(editorSessionKey) {
+        mutableStateOf(LyricsEditorDraftStore.load(context, editorSessionKey))
+    }
 
     LaunchedEffect(isImeVisible) {
         if (wasImeVisible && !isImeVisible) {
             imeUnlocked = false
+            lastTappedLineIndex = null
             focusManager.clearFocus()
         }
         wasImeVisible = isImeVisible
@@ -826,9 +832,21 @@ fun LyricsEditorBottomSheet(
 
     LaunchedEffect(editorInteractionSource) {
         editorInteractionSource.interactions.collect { interaction ->
-            if (interaction is PressInteraction.Release && !imeUnlocked && (editorHasFocus || editorValue.text.isBlank())) {
-                imeUnlocked = true
+            if (interaction is PressInteraction.Release && !imeUnlocked) {
+                val tappedLine = LrcTimingEditor.lineIndexAtOffset(editorValue.text, editorValue.selection.end)
+                if (editorValue.text.isBlank() || (editorHasFocus && lastTappedLineIndex == tappedLine)) {
+                    imeUnlocked = true
+                } else {
+                    lastTappedLineIndex = tappedLine
+                }
             }
+        }
+    }
+
+    LaunchedEffect(catalogSyncState.status) {
+        if (catalogSyncState.status == CatalogLyricsSyncStatus.SYNCED && savedDraft != null) {
+            LyricsEditorDraftStore.clear(context, editorSessionKey)
+            savedDraft = null
         }
     }
     // Saving a stamp refreshes lyricsData with the just-saved lyrics. That refresh belongs to
@@ -933,65 +951,14 @@ fun LyricsEditorBottomSheet(
                 LyricsEditorHeader(
                     songTitle = songTitle,
                     formatLabel = detectedFormatLabel,
+                    toolsExpanded = toolsExpanded,
                     onBack = onDismiss,
                     onHelp = { showTimingHelp = true },
+                    onToggleTools = {
+                        HapticUtils.performHapticFeedback(context, haptic, HapticType.LIGHT)
+                        toolsExpanded = !toolsExpanded
+                    },
                 )
-            }
-
-            if (!isImeVisible) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RhythmToggleButtonGroup(
-                        options = listOf(
-                            RhythmToggleOption(text = stringResource(R.string.lyrics_source)),
-                            RhythmToggleOption(text = stringResource(R.string.lyrics_line_by_line)),
-                            RhythmToggleOption(text = stringResource(R.string.lyrics_word_by_word)),
-                        ),
-                        selectedIndices = setOf(
-                            when (selectedFormat) {
-                                LyricFormat.SOURCE -> 0
-                                LyricFormat.LINE_BY_LINE -> 1
-                                LyricFormat.WORD_BY_WORD -> 2
-                            }
-                        ),
-                        onToggle = { index ->
-                            HapticUtils.performHapticFeedback(context, haptic, HapticType.LIGHT)
-                            selectFormat(
-                                when (index) {
-                                    0 -> LyricFormat.SOURCE
-                                    1 -> LyricFormat.LINE_BY_LINE
-                                    else -> LyricFormat.WORD_BY_WORD
-                                }
-                            )
-                        },
-                        modifier = Modifier.weight(1f),
-                        size = RhythmButtonSize.Small,
-                        isShowingCheck = false,
-                        isFillMaxWidth = false,
-                    )
-                    FilledTonalIconButton(
-                        onClick = {
-                            HapticUtils.performHapticFeedback(context, haptic, HapticType.LIGHT)
-                            toolsExpanded = !toolsExpanded
-                        },
-                        modifier = Modifier.size(40.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (toolsExpanded) {
-                                RhythmIcons.ExpandLess
-                            } else {
-                                RhythmIcons.Tune
-                            },
-                            contentDescription = stringResource(R.string.settings_section_advanced),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
             }
 
             if (!isImeVisible && toolsExpanded) {
@@ -999,16 +966,142 @@ fun LyricsEditorBottomSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp)
-                        .heightIn(max = 280.dp),
-                    shape = RoundedCornerShape(20.dp),
+                        .heightIn(max = 320.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .verticalScroll(toolsScrollState)
-                        .padding(vertical = 12.dp),
+                        .padding(vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    RhythmToggleButtonGroup(
+                        options = listOf(
+                            RhythmToggleOption(text = stringResource(R.string.lyrics_line_by_line)),
+                            RhythmToggleOption(text = stringResource(R.string.lyrics_source)),
+                            RhythmToggleOption(text = stringResource(R.string.lyrics_word_by_word)),
+                        ),
+                        selectedIndices = setOf(
+                            when (selectedFormat) {
+                                LyricFormat.LINE_BY_LINE -> 0
+                                LyricFormat.SOURCE -> 1
+                                LyricFormat.WORD_BY_WORD -> 2
+                            }
+                        ),
+                        onToggle = { index ->
+                            HapticUtils.performHapticFeedback(context, haptic, HapticType.LIGHT)
+                            selectFormat(
+                                when (index) {
+                                    0 -> LyricFormat.LINE_BY_LINE
+                                    1 -> LyricFormat.SOURCE
+                                    else -> LyricFormat.WORD_BY_WORD
+                                }
+                            )
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp),
+                        size = RhythmButtonSize.Small,
+                        isShowingCheck = false,
+                        isFillMaxWidth = true,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                HapticUtils.performHapticFeedback(context, haptic, HapticType.HEAVY)
+                                loadLyricsLauncher.launch(
+                                    arrayOf(
+                                        "text/plain",
+                                        "text/*",
+                                        "text/x-lrc",
+                                        "application/x-lrc",
+                                        "application/json",
+                                        "application/xml",
+                                        "text/xml",
+                                        "application/ttml+xml",
+                                        "application/octet-stream",
+                                        "*/*"
+                                    )
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                        ) {
+                            Text(context.getString(R.string.bottomsheet_lyrics_load), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                HapticUtils.performHapticFeedback(context, haptic, HapticType.HEAVY)
+                                if (editedLyrics.isNotBlank()) {
+                                    val mimeType = when {
+                                        selectedFormat == LyricFormat.WORD_BY_WORD -> "application/json"
+                                        selectedFormat == LyricFormat.LINE_BY_LINE && io.github.cluno1.sonorus.util.LyricsParser.hasWordTimestamps(editedLineByLine) -> "text/x-lrc"
+                                        selectedFormat == LyricFormat.SOURCE && editedSource.trim().startsWith("<") -> "application/ttml+xml"
+                                        else -> "application/octet-stream"
+                                    }
+                                    val initialUri = getInitialFolderUri(song?.path)
+                                    saveLyricsLauncher.launch(
+                                        SaveLyricsInput(
+                                            fileName = defaultLyricsFileName,
+                                            mimeType = mimeType,
+                                            initialUri = initialUri
+                                        )
+                                    )
+                                }
+                            },
+                            enabled = editedLyrics.isNotBlank(),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                        ) {
+                            Text(context.getString(R.string.bottomsheet_lyrics_save), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        }
+                        if (!isStreamingMode && !canSyncCatalog) {
+                            OutlinedButton(
+                                onClick = {
+                                    HapticUtils.performHapticFeedback(context, haptic, HapticType.HEAVY)
+                                    if (editedLyrics.isNotBlank()) {
+                                        onEmbedInFile(editedLyrics)
+                                    }
+                                },
+                                enabled = editedLyrics.isNotBlank(),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(34.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                            ) {
+                                Text(context.getString(R.string.bottomsheet_lyrics_embed), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
+                        }
+                    }
+                    if (savedDraft != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    LyricsEditorDraftStore.clear(context, editorSessionKey)
+                                    savedDraft = null
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                            ) {
+                                Text(stringResource(R.string.lyrics_draft_clear), style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
             if (song != null && !isImeVisible && !canSyncCatalog) {
                 val songId = song.id
                 val currentPref = songLyricsPreferences[songId]
@@ -1434,6 +1527,7 @@ fun LyricsEditorBottomSheet(
                         onHideKeyboard = if (isImeVisible) {
                             {
                                 imeUnlocked = false
+                                lastTappedLineIndex = null
                                 LyricsEditorAssist.hideKeyboard(
                                     context = context,
                                     view = hostView,
@@ -1489,7 +1583,10 @@ fun LyricsEditorBottomSheet(
                                 .focusRequester(editorFocusRequester)
                                 .onFocusChanged { state ->
                                     editorHasFocus = state.isFocused
-                                    if (!state.isFocused) imeUnlocked = false
+                                    if (!state.isFocused) {
+                                        imeUnlocked = false
+                                        lastTappedLineIndex = null
+                                    }
                                 },
                         placeholder = {
                             Text(
@@ -1622,20 +1719,21 @@ fun LyricsEditorBottomSheet(
                 )
             }
 
-            // Sticky Footer with action buttons (hidden when IME is open to maximize editing space)
+            // Minimal Sticky Footer (hidden when IME is open to maximize editing space)
             if (!isImeVisible) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                tonalElevation = 3.dp
+                tonalElevation = 2.dp
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 8.dp)
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    if (canSyncCatalog) {
-                        val syncStatusText = when (catalogSyncState.status) {
+                    val syncStatusText = if (canSyncCatalog) {
+                        when (catalogSyncState.status) {
                             CatalogLyricsSyncStatus.CLEAN -> stringResource(R.string.lyrics_sync_clean)
                             CatalogLyricsSyncStatus.PENDING -> stringResource(R.string.lyrics_sync_pending)
                             CatalogLyricsSyncStatus.SYNCING -> stringResource(R.string.lyrics_sync_in_progress)
@@ -1644,154 +1742,128 @@ fun LyricsEditorBottomSheet(
                             CatalogLyricsSyncStatus.ERROR -> stringResource(R.string.lyrics_sync_failed)
                             CatalogLyricsSyncStatus.UNAVAILABLE -> stringResource(R.string.lyrics_sync_unavailable)
                         }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = catalogSyncState.message ?: syncStatusText,
-                                modifier = Modifier.weight(1f),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (
+                    } else {
+                        if (savedDraft != null) stringResource(R.string.lyrics_draft_saved) else ""
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (canSyncCatalog) (catalogSyncState.message ?: syncStatusText) else syncStatusText,
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (
+                                canSyncCatalog && (
                                     catalogSyncState.status == CatalogLyricsSyncStatus.ERROR ||
-                                    catalogSyncState.status == CatalogLyricsSyncStatus.CONFLICT
-                                ) {
-                                    MaterialTheme.colorScheme.error
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (catalogSyncState.status != CatalogLyricsSyncStatus.CONFLICT) {
-                                FilledTonalButton(
-                                    onClick = { requestCatalogSync(forceOverwrite = false) },
-                                    enabled = editedLyrics.isNotBlank() &&
-                                        catalogSyncState.status != CatalogLyricsSyncStatus.SYNCING,
-                                ) {
-                                    Text(stringResource(R.string.lyrics_sync_to_server))
-                                }
-                            }
-                        }
-                        if (catalogSyncState.status == CatalogLyricsSyncStatus.CONFLICT) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 24.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        catalogSyncState.status == CatalogLyricsSyncStatus.CONFLICT
+                                    )
                             ) {
-                                OutlinedButton(
-                                    onClick = onLoadServerLyrics,
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Text(stringResource(R.string.lyrics_load_server_version))
-                                }
-                                FilledTonalButton(
-                                    onClick = { requestCatalogSync(forceOverwrite = true) },
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Text(stringResource(R.string.lyrics_overwrite_server_version))
-                                }
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (savedDraft != null && savedDraft != editedLyrics) {
+                            TextButton(
+                                onClick = {
+                                    val restored = savedDraft ?: return@TextButton
+                                    updateEditedLyrics(restored)
+                                    editorValue = TextFieldValue(restored, TextRange(0))
+                                    timingLineIndex = 0
+                                    catalogEditDirty = true
+                                    RhythmMessages.info(context, context.getString(R.string.lyrics_draft_restored))
+                                },
+                                modifier = Modifier.height(32.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                            ) {
+                                Text(stringResource(R.string.lyrics_draft_restore), style = MaterialTheme.typography.labelSmall, maxLines = 1)
                             }
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
-                    }
-
-                    if (!isImeVisible) {
-                        RhythmGroupedButton(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp),
-                            size = RhythmButtonSize.Medium
-                        ) {
-                        // Load File Button
-                        RhythmButtonWeighted(
+                        OutlinedButton(
                             onClick = {
-                                HapticUtils.performHapticFeedback(context, haptic, HapticType.HEAVY)
-                                loadLyricsLauncher.launch(
-                                    arrayOf(
-                                        "text/plain",
-                                        "text/*",
-                                        "text/x-lrc",
-                                        "application/x-lrc",
-                                        "application/json",
-                                        "application/xml",
-                                        "text/xml",
-                                        "application/ttml+xml",
-                                        "application/octet-stream",
-                                        "*/*"
-                                    )
-                                )
-                            },
-                            weight = 1f,
-                            isFirst = true,
-                            icon = MaterialSymbolIcon("file_open", filled = true),
-                            text = context.getString(R.string.bottomsheet_lyrics_load)
-                        )
-
-                        // Save File Button
-                        RhythmButtonWeighted(
-                            onClick = {
-                                HapticUtils.performHapticFeedback(context, haptic, HapticType.HEAVY)
                                 if (editedLyrics.isNotBlank()) {
-                                    val mimeType = when {
-                                        selectedFormat == LyricFormat.WORD_BY_WORD -> "application/json"
-                                        selectedFormat == LyricFormat.LINE_BY_LINE && io.github.cluno1.sonorus.util.LyricsParser.hasWordTimestamps(editedLineByLine) -> "text/x-lrc"
-                                        selectedFormat == LyricFormat.SOURCE && editedSource.trim().startsWith("<") -> "application/ttml+xml"
-                                        else -> "application/octet-stream"
-                                    }
-                                    val initialUri = getInitialFolderUri(song?.path)
-                                    saveLyricsLauncher.launch(
-                                        SaveLyricsInput(
-                                            fileName = defaultLyricsFileName,
-                                            mimeType = mimeType,
-                                            initialUri = initialUri
-                                        )
-                                    )
+                                    LyricsEditorDraftStore.save(context, editorSessionKey, editedLyrics)
+                                    savedDraft = editedLyrics
+                                    RhythmMessages.success(context, context.getString(R.string.lyrics_draft_saved))
                                 }
                             },
-                            weight = 1f,
-                            isLast = true,
                             enabled = editedLyrics.isNotBlank(),
-                            icon = MaterialSymbolIcon("save", filled = true),
-                            text = context.getString(R.string.bottomsheet_lyrics_save)
-                        )
-                        }
-                    }
-
-                    // Embed in File is local-only — streaming songs have no writable file.
-                    if (!isStreamingMode && !canSyncCatalog && !isImeVisible) {
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        RhythmGroupedButton(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp),
-                            size = RhythmButtonSize.Medium
+                            modifier = Modifier.height(32.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp),
                         ) {
-                            RhythmButtonWeighted(
+                            Text(stringResource(R.string.lyrics_draft_save), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
+                        if (canSyncCatalog && catalogSyncState.status != CatalogLyricsSyncStatus.CONFLICT) {
+                            FilledTonalButton(
+                                onClick = { requestCatalogSync(forceOverwrite = false) },
+                                enabled = editedLyrics.isNotBlank() &&
+                                    catalogSyncState.status != CatalogLyricsSyncStatus.SYNCING,
+                                modifier = Modifier.height(32.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp),
+                            ) {
+                                Text(stringResource(R.string.lyrics_sync_to_server), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            }
+                        } else if (!canSyncCatalog) {
+                            FilledTonalButton(
                                 onClick = {
                                     HapticUtils.performHapticFeedback(context, haptic, HapticType.HEAVY)
                                     if (editedLyrics.isNotBlank()) {
-                                        onEmbedInFile(editedLyrics)
+                                        val mimeType = when {
+                                            selectedFormat == LyricFormat.WORD_BY_WORD -> "application/json"
+                                            selectedFormat == LyricFormat.LINE_BY_LINE && io.github.cluno1.sonorus.util.LyricsParser.hasWordTimestamps(editedLineByLine) -> "text/x-lrc"
+                                            selectedFormat == LyricFormat.SOURCE && editedSource.trim().startsWith("<") -> "application/ttml+xml"
+                                            else -> "application/octet-stream"
+                                        }
+                                        val initialUri = getInitialFolderUri(song?.path)
+                                        saveLyricsLauncher.launch(
+                                            SaveLyricsInput(
+                                                fileName = defaultLyricsFileName,
+                                                mimeType = mimeType,
+                                                initialUri = initialUri
+                                            )
+                                        )
                                     }
                                 },
-                                weight = 1f,
-                                isFirst = true,
-                                isLast = true,
                                 enabled = editedLyrics.isNotBlank(),
-                                icon = RhythmIcons.MusicNote,
-                                text = context.getString(R.string.bottomsheet_lyrics_embed)
-                            )
+                                modifier = Modifier.height(32.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp),
+                            ) {
+                                Text(context.getString(R.string.bottomsheet_lyrics_save), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            }
                         }
                     }
+                    if (canSyncCatalog && catalogSyncState.status == CatalogLyricsSyncStatus.CONFLICT) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = onLoadServerLyrics,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(32.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                            ) {
+                                Text(stringResource(R.string.lyrics_load_server_version), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            }
+                            FilledTonalButton(
+                                onClick = { requestCatalogSync(forceOverwrite = true) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(32.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                            ) {
+                                Text(stringResource(R.string.lyrics_overwrite_server_version), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            }
+                        }
+                    }
+                }
             }
-        }
-        }
+            }
 
         if (showRenameDialog && song != null) {
             AlertDialog(
@@ -2100,61 +2172,103 @@ private fun LyricsTimingWorkbench(
     }
 
     val loopActionLabel = when {
-        loopStartMs == null -> "A"
-        loopEndMs == null -> "B"
-        else -> "A–B"
+        loopStartMs == null -> stringResource(R.string.lyrics_ab_set_a)
+        loopEndMs == null -> stringResource(R.string.lyrics_ab_set_b)
+        else -> stringResource(R.string.lyrics_ab_active)
     }
     val loopActionDescription = when {
         loopStartMs == null -> stringResource(R.string.lyrics_timing_set_loop_start)
         loopEndMs == null -> stringResource(R.string.lyrics_timing_set_loop_end)
         else -> stringResource(R.string.lyrics_timing_clear_loop)
     }
+    val abAccentColor = MaterialTheme.colorScheme.secondary
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        shape = RoundedCornerShape(20.dp),
+            .padding(horizontal = 14.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = 2.dp,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
                     text = formatEditorClock(shownPosition),
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
-                Slider(
-                    value = if (safeDuration > 0L) {
-                        shownPosition.coerceIn(0L, safeDuration).toFloat()
-                    } else {
-                        0f
-                    },
-                    onValueChange = { value ->
-                        isScrubbing = true
-                        scrubPositionMs = value.toLong()
-                    },
-                    onValueChangeFinished = {
-                        onSeekTo(scrubPositionMs.coerceIn(0L, safeDuration))
-                        isScrubbing = false
-                    },
-                    valueRange = 0f..safeDuration.coerceAtLeast(1L).toFloat(),
-                    enabled = safeDuration > 0L,
+                Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(28.dp),
-                )
+                        .height(26.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Slider(
+                        value = if (safeDuration > 0L) {
+                            shownPosition.coerceIn(0L, safeDuration).toFloat()
+                        } else {
+                            0f
+                        },
+                        onValueChange = { value ->
+                            isScrubbing = true
+                            scrubPositionMs = value.toLong()
+                        },
+                        onValueChangeFinished = {
+                            onSeekTo(scrubPositionMs.coerceIn(0L, safeDuration))
+                            isScrubbing = false
+                        },
+                        valueRange = 0f..safeDuration.coerceAtLeast(1L).toFloat(),
+                        enabled = safeDuration > 0L,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(24.dp),
+                    )
+                    if (safeDuration > 0L && loopStartMs != null) {
+                        val aFrac = (loopStartMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+                        val bFrac = loopEndMs?.let { (it.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f) }
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val pad = 8.dp.toPx()
+                            val usable = (size.width - pad * 2f).coerceAtLeast(1f)
+                            val aX = pad + usable * aFrac
+                            val cy = size.height / 2f
+                            if (bFrac != null && bFrac > aFrac) {
+                                val bX = pad + usable * bFrac
+                                drawLine(
+                                    color = abAccentColor.copy(alpha = 0.7f),
+                                    start = Offset(aX, cy),
+                                    end = Offset(bX, cy),
+                                    strokeWidth = 5.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                )
+                                drawLine(
+                                    color = abAccentColor,
+                                    start = Offset(bX, 2.dp.toPx()),
+                                    end = Offset(bX, size.height - 2.dp.toPx()),
+                                    strokeWidth = 2.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                )
+                            }
+                            drawLine(
+                                color = abAccentColor,
+                                start = Offset(aX, 2.dp.toPx()),
+                                end = Offset(aX, size.height - 2.dp.toPx()),
+                                strokeWidth = 2.dp.toPx(),
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = formatEditorClock(safeDuration),
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -2162,21 +2276,21 @@ private fun LyricsTimingWorkbench(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 FilledTonalIconButton(
                     onClick = onRewind,
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.size(34.dp),
                 ) {
                     Icon(
                         imageVector = MaterialSymbolIcon("replay", filled = true),
                         contentDescription = stringResource(R.string.lyrics_timing_rewind_three_seconds),
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
                 FilledTonalIconButton(
                     onClick = onPlayPause,
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.size(34.dp),
                 ) {
                     Icon(
                         imageVector = MaterialSymbolIcon(
@@ -2184,12 +2298,12 @@ private fun LyricsTimingWorkbench(
                             filled = true,
                         ),
                         contentDescription = stringResource(R.string.play_pause),
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
                 FilledTonalIconButton(
                     onClick = onToggleTrackLoop,
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.size(34.dp),
                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                         containerColor = if (isTrackLoopEnabled) {
                             MaterialTheme.colorScheme.primaryContainer
@@ -2206,32 +2320,33 @@ private fun LyricsTimingWorkbench(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
                 OutlinedButton(
                     onClick = onAdvanceAbLoop,
                     modifier = Modifier
-                        .height(40.dp)
+                        .height(34.dp)
                         .semantics { contentDescription = loopActionDescription },
-                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
                     colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = if (loopEndMs != null) {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        containerColor = when {
+                            loopEndMs != null -> MaterialTheme.colorScheme.secondaryContainer
+                            loopStartMs != null -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
                         },
                     ),
                 ) {
-                    Text(loopActionLabel, maxLines = 1)
+                    Text(loopActionLabel, style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = onToggleSpeed,
-                    modifier = Modifier.height(40.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    modifier = Modifier.height(34.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
                 ) {
                     Text(
                         text = String.format(java.util.Locale.ROOT, "%.2f×", playbackSpeed),
+                        style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                     )
                 }
@@ -2299,37 +2414,38 @@ private fun LyricsTimingWorkbench(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 FilledTonalIconButton(
                     onClick = onPreviousLine,
                     enabled = target.ordinal > 1,
-                    modifier = Modifier.size(42.dp),
+                    modifier = Modifier.size(36.dp),
                 ) {
                     Icon(
                         imageVector = MaterialSymbolIcon("arrow_upward", filled = true),
                         contentDescription = stringResource(R.string.lyrics_previous_timing_line),
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
                 Button(
                     onClick = onStamp,
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp),
+                        .height(38.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
                 ) {
                     Icon(
                         imageVector = MaterialSymbolIcon("timer", filled = true),
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(16.dp),
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
                     Text(
                         text = stringResource(
                             R.string.lyrics_stamp_current_time,
                             LrcTimingEditor.formatTimestamp(currentPositionMs),
                         ),
+                        style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -2337,12 +2453,12 @@ private fun LyricsTimingWorkbench(
                 FilledTonalIconButton(
                     onClick = onUndo,
                     enabled = canUndo,
-                    modifier = Modifier.size(42.dp),
+                    modifier = Modifier.size(36.dp),
                 ) {
                     Icon(
                         imageVector = MaterialSymbolIcon("undo", filled = true),
                         contentDescription = stringResource(R.string.action_undo),
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
@@ -2783,26 +2899,28 @@ private fun LyricsTimingHelpNote(iconName: String, title: String, body: String) 
 private fun LyricsEditorHeader(
     songTitle: String,
     formatLabel: String? = null,
+    toolsExpanded: Boolean = false,
     onBack: () -> Unit,
     onHelp: () -> Unit,
+    onToggleTools: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Start
     ) {
         FilledTonalIconButton(
             onClick = onBack,
-            modifier = Modifier.size(40.dp),
+            modifier = Modifier.size(36.dp),
         ) {
             Icon(
                 imageVector = RhythmIcons.Back,
                 contentDescription = stringResource(R.string.library_go_back),
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(20.dp),
             )
         }
 
@@ -2844,12 +2962,30 @@ private fun LyricsEditorHeader(
 
         FilledTonalIconButton(
             onClick = onHelp,
-            modifier = Modifier.size(40.dp),
+            modifier = Modifier.size(36.dp),
         ) {
             Icon(
                 imageVector = MaterialSymbolIcon("help", filled = true),
                 contentDescription = stringResource(R.string.lyrics_timing_help_open),
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Spacer(modifier = Modifier.width(6.dp))
+        FilledTonalIconButton(
+            onClick = onToggleTools,
+            modifier = Modifier.size(36.dp),
+            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = if (toolsExpanded) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.secondaryContainer
+                },
+            ),
+        ) {
+            Icon(
+                imageVector = if (toolsExpanded) RhythmIcons.ExpandLess else RhythmIcons.Tune,
+                contentDescription = stringResource(R.string.settings_section_advanced),
+                modifier = Modifier.size(18.dp),
             )
         }
     }

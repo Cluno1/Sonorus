@@ -16,4 +16,12 @@
     <string name="lyrics_assist_template_bilingual_timed">[00:00.00]Original line\n[00:00.00](Translation)</string>
     <string name="lyrics_assist_template_bilingual_plain">Original line\n(Translation)</string>
     <string name="lyrics_assist_hide_keyboard">Done typing</string>
+    <string name="lyrics_draft_save">Save draft</string>
+    <string name="lyrics_draft_restore">Restore draft</string>
+    <string name="lyrics_draft_saved">Draft saved</string>
+    <string name="lyrics_draft_restored">Draft restored</string>
+    <string name="lyrics_draft_clear">Clear draft</string>
+    <string name="lyrics_ab_set_a">Set A</string>
+    <string name="lyrics_ab_set_b">Set B</string>
+    <string name="lyrics_ab_active">A–B ✕</string>
 </resources>
